@@ -610,7 +610,9 @@ def plot_key(ubi, group, view="default", key="tsl", projection="stereographic", 
     axes = axes[:len(panels)]
     name = group_name(group) if hasattr(group, "group") else group
     for i, (ax, (X, Y, rgb)) in enumerate(zip(axes, panels)):
-        ax.pcolormesh(X, Y, rgb, shading="gouraud", alpha=alpha)
+        mesh = ax.pcolormesh(X, Y, np.zeros(X.shape), shading="gouraud", alpha=alpha)
+        mesh.set_array(None)
+        mesh.set_facecolor(rgb.reshape(-1, 3))
         ax.plot(X[-1], Y[-1], color="k", lw=0.7)
         if not zoom:
             ax.add_patch(plt.Circle((0, 0), 1, fill=False, color="k", lw=0.5))
