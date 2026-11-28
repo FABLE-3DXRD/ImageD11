@@ -493,33 +493,148 @@ def key_image(ubi, group, view="default", key="tsl", projection="stereographic",
     return images, labels
 
 
+def _key_mesh(ubi, group, view="default", key="tsl", projection="stereographic", n_radial=40, n_az=120):
+    """
+    Polar mesh (X, Y, rgb) of each hemisphere panel of the colour key, with
+    exact analytical boundary vertices along the sector edges and equator arc.
+    Returns a list of (X, Y, rgb) tuples and a list of (panel, x, y, label).
+    """
+    name = group_name(group) if hasattr(group, "group") else group
+    k = _Key(name, key, view)
+    gs = symmetric_metric(ubi, point_group(name))[0]
+    L = np.linalg.cholesky(gs)
+    Li = np.linalg.inv(L)
+    oos, east = ("+c*", "+a") if view == "default" else view.split("|")
+    T = GROUPS[name].get("hexagonal_axes")
+    z = _vec(L, Li, _view_axis(oos, T))[0]
+    e = _vec(L, Li, _view_axis(east, T))[0]
+    e = _unit(e - np.dot(e, z) * z)
+    y = np.cross(z, e)
+    if k.normals:
+        N0 = np.array([_vec(L, Li, t)[0] for t in k.normals])
+    else:
+        N0 = np.zeros((0, 3))
+
+    panels = []
+    for side in (1, -1):
+        sz = side * z
+        if len(N0) and (np.dot(N0, sz) < -1.0 + 1e-9).any():
+            continue
+        if len(N0) and (np.dot(N0, sz) > 1.0 - 1e-9).any():
+            N_p = N0
+        else:
+            N_p = np.vstack([N0, sz[None, :]]) if len(N0) else sz[None, :]
+
+        if len(N_p) == 1:
+            c_p = N_p[0]
+            V_p = np.zeros((0, 3))
+        else:
+            corners_p, _ = _corners(N_p[None])
+            if len(corners_p) >= 3:
+                V_p = np.array([_unit(sign * np.cross(N_p[i], N_p[j])) for i, j, sign in corners_p])
+                c_p = _unit(V_p.sum(axis=0))
+            elif len(corners_p) == 2:
+                V_p = np.array([_unit(sign * np.cross(N_p[i], N_p[j])) for i, j, sign in corners_p])
+                w = _ang(N_p[:, None], N_p[None, :])
+                ia, ib = np.unravel_index(np.argmax(w), w.shape)
+                c_p = _unit(N_p[ia] + N_p[ib])
+            else:
+                continue
+
+        if not (np.dot(N_p, c_p) > 1e-6).all():
+            continue
+
+        ref = e if abs(np.dot(e, c_p)) < 0.9 else y
+        e1 = _unit(ref - np.dot(ref, c_p) * c_p)
+        e2 = np.cross(c_p, e1)
+
+        if len(V_p) >= 2:
+            phi_v = np.sort(np.mod(np.arctan2(np.dot(V_p, e2), np.dot(V_p, e1)), 2 * np.pi))
+            arcs = np.concatenate([phi_v, [phi_v[0] + 2 * np.pi]])
+            segs = []
+            for lo, hi in zip(arcs[:-1], arcs[1:]):
+                m = max(4, int(round(n_az * (hi - lo) / (2 * np.pi))))
+                segs.append(np.linspace(lo, hi, m + 1)[:-1])
+            alpha_grid = np.concatenate(segs + [[arcs[-1]]])
+        else:
+            alpha_grid = np.linspace(0.0, 2 * np.pi, n_az + 1)
+
+        u = np.cos(alpha_grid)[:, None] * e1 + np.sin(alpha_grid)[:, None] * e2
+        a = np.dot(N_p, c_p)
+        b = np.dot(u, N_p.T)
+        t_max = np.arctan2(a[None, :], -b).min(axis=1)
+
+        s = np.linspace(0.0, 1.0, n_radial)[:, None]
+        t = s * t_max[None, :]
+        d = np.cos(t)[..., None] * c_p + np.sin(t)[..., None] * u[None, :, :]
+        uvw = np.dot(d.reshape(-1, 3), Li[0])
+        rgb = _uvw_to_rgb(k, uvw, np.repeat(gs, len(uvw), axis=0)).reshape(d.shape)
+
+        cz = np.clip(np.abs(np.dot(d, z)), 0.0, 1.0)
+        theta = np.arctan2(np.sqrt(np.maximum(1.0 - cz * cz, 0.0)), cz)
+        r = np.tan(theta / 2) if projection == "stereographic" else np.sqrt(2) * np.sin(theta / 2)
+        phi = np.arctan2(np.dot(d, y), np.dot(d, e))
+        X = r * np.cos(phi)
+        Y = r * np.sin(phi)
+        panels.append((X, Y, rgb))
+
+    labels = []
+    if len(N0):
+        corners, _ = _corners(N0[None])
+        for i, j, sign in corners:
+            v = _unit(sign * np.cross(N0[i], N0[j]))
+            panel = 0 if np.dot(v, z) >= -1e-9 else 1
+            if panel >= len(panels):
+                continue
+            ct = min(abs(np.dot(v, z)), 1.0)
+            r = np.tan(np.arccos(ct) / 2) if projection == "stereographic" else np.sqrt(2) * np.sin(np.arccos(ct) / 2)
+            p = np.arctan2(np.dot(v, y), np.dot(v, e))
+            labels.append((panel, r * np.cos(p), r * np.sin(p), _uvw_label(np.dot(v, Li[0]))))
+    return panels, labels
+
+
 def plot_key(ubi, group, view="default", key="tsl", projection="stereographic", n=301, axes=None,
              alpha=1.0, zoom=True):
-    """Draw key_image with matplotlib (alpha fades it, zoom shows the sector
-    rather than the whole projection), on axes with one per panel.
+    """Draw the IPF colour key with matplotlib (alpha fades it, zoom shows the
+    sector rather than the whole projection), on axes with one per panel.
     Returns the axes used."""
     import matplotlib.pyplot as plt
-    images, labels = key_image(ubi, group, view, key, projection, n)
+    n_radial = max(20, min(80, int(n) // 6))
+    n_az = max(60, min(240, int(n) // 2))
+    panels, labels = _key_mesh(ubi, group, view, key, projection, n_radial=n_radial, n_az=n_az)
     if axes is None:
-        axes = plt.subplots(1, len(images), squeeze=False)[1][0]
-    if len(axes) < len(images):
+        axes = plt.subplots(1, len(panels), squeeze=False)[1][0]
+    if len(axes) < len(panels):
         raise ValueError("This key has %d panels (upper and lower hemisphere): give %d axes" % (
-            len(images), len(images)))
-    axes = axes[:len(images)]
+            len(panels), len(panels)))
+    axes = axes[:len(panels)]
     name = group_name(group) if hasattr(group, "group") else group
-    for i, (ax, img) in enumerate(zip(axes, images)):
-        rows, cols = np.nonzero(img[..., 3] > 0)
-        img[..., 3] *= alpha
-        ax.imshow(img, extent=(-1, 1, -1, 1), origin="lower")
-        ax.add_patch(plt.Circle((0, 0), 1, fill=False, color="k", lw=0.5))
-        for panel, x, y, s in labels:
+    for i, (ax, (X, Y, rgb)) in enumerate(zip(axes, panels)):
+        ax.pcolormesh(X, Y, rgb, shading="gouraud", alpha=alpha)
+        ax.plot(X[-1], Y[-1], color="k", lw=0.7)
+        if not zoom:
+            ax.add_patch(plt.Circle((0, 0), 1, fill=False, color="k", lw=0.5))
+        cx, cy = float(X.mean()), float(Y.mean())
+        for panel, lx, ly, s in labels:
             if panel == i and s is not None:
-                ax.annotate(s, (x, y), fontsize=8, ha="center", va="bottom")
-        g = np.linspace(-1, 1, n)
-        x, y = (g[cols], g[rows]) if zoom else (g, g)
-        pad = 0.1 * max(np.ptp(x), np.ptp(y))
-        ax.set_xlim(x.min() - pad, x.max() + pad)
-        ax.set_ylim(y.min() - pad, y.max() + pad)
+                dx, dy = lx - cx, ly - cy
+                d = np.hypot(dx, dy)
+                if d > 1e-6:
+                    ux, uy = dx / d, dy / d
+                    ha = "left" if ux > 0.2 else ("right" if ux < -0.2 else "center")
+                    va = "bottom" if uy > 0.2 else ("top" if uy < -0.2 else "center")
+                    ax.annotate(s, (lx, ly), xytext=(6 * ux, 6 * uy),
+                                textcoords="offset points", fontsize=8, ha=ha, va=va)
+                else:
+                    ax.annotate(s, (lx, ly), fontsize=8, ha="center", va="bottom")
+        if zoom:
+            bx, by = X[-1], Y[-1]
+            pad = 0.18 * max(np.ptp(bx), np.ptp(by))
+            ax.set_xlim(bx.min() - pad, bx.max() + pad)
+            ax.set_ylim(by.min() - pad, by.max() + pad)
+        else:
+            ax.set_xlim(-1.15, 1.15)
+            ax.set_ylim(-1.15, 1.15)
         ax.set_aspect("equal")
         ax.axis("off")
         ax.set_title("%s %s %s%s" % (name, key.upper(), view, " (lower)" if i else ""), fontsize=9)
