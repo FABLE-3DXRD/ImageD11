@@ -176,8 +176,40 @@ class TestIpfPoints(unittest.TestCase):
         ubis = np.einsum("ij,njk->nik", np.linalg.inv(unitcell.unitcell(HEX, "P").B), rotations(rng, 50))
         for key in ("tsl", "hsv"):
             axes = rgb_colors.plot_ipf(ubis, "6mm", key=key, n=51)
-            self.assertEqual(sum(len(ax.collections[0].get_offsets()) for ax in axes), 50)
+            self.assertEqual(sum(len(ax.collections[-1].get_offsets()) for ax in axes), 50)
             plt.close("all")
+
+    def test_plot_key_all_groups(self):
+        try:
+            import matplotlib
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as plt
+        except ImportError:
+            self.skipTest("no matplotlib")
+        cases = [
+            ("-1", [4, 5, 6, 80, 95, 105]),
+            ("1", [4, 5, 6, 80, 95, 105]),
+            ("12/m1", [4, 5, 6, 90, 105, 90]),
+            ("mmm", [4, 5, 6, 90, 90, 90]),
+            ("4/m", [4, 4, 5.5, 90, 90, 90]),
+            ("4/mmm", [4, 4, 5.5, 90, 90, 90]),
+            ("-3", [4, 4, 5.5, 90, 90, 120]),
+            ("-3m1", [4, 4, 5.5, 90, 90, 120]),
+            ("321", [4, 4, 5.5, 90, 90, 120]),
+            ("3R", [4, 4, 4, 80, 80, 80]),
+            ("6/m", [4, 4, 5.5, 90, 90, 120]),
+            ("6/mmm", [4, 4, 5.5, 90, 90, 120]),
+            ("m-3", [4, 4, 4, 90, 90, 90]),
+            ("m-3m", [4, 4, 4, 90, 90, 90]),
+        ]
+        for name, cell in cases:
+            ubi = np.linalg.inv(unitcell.unitcell(cell, "P").B).T
+            for key in ("tsl", "hsv"):
+                imgs, _ = rgb_colors.key_image(ubi, name, key=key, n=51)
+                axes = rgb_colors.plot_key(ubi, name, key=key, n=120)
+                self.assertEqual(len(axes), len(imgs), (name, key))
+                axes[0].figure.canvas.draw()
+                plt.close(axes[0].figure)
 
 
 if __name__ == "__main__":
