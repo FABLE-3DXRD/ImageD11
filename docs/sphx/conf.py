@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from pathlib import PurePosixPath
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -15,8 +16,14 @@ GITHUB = "https://github.com/FABLE-3DXRD/ImageD11/blob/master/"
 
 # Use the c2ImageD11 wheel instead of compiling ImageD11._cImageD11
 os.environ.setdefault("IMAGED11_USE_C2", "1")
-# autodoc imports every module: never open plot windows
-os.environ["MPLBACKEND"] = "Agg"
+# Ensure executed notebooks import ImageD11 from this repo, not an older PyPI wheel
+os.environ["PYTHONPATH"] = ROOT + (
+    os.pathsep + os.environ["PYTHONPATH"] if "PYTHONPATH" in os.environ else ""
+)
+# autodoc imports every module: never open plot windows in the Sphinx process,
+# without forcing MPLBACKEND=Agg on executed Jupyter kernels.
+import matplotlib
+matplotlib.use("Agg")
 sys.path.insert(0, ROOT)
 import ImageD11
 
@@ -34,11 +41,37 @@ extensions = [
 
 root_doc = "index"
 exclude_patterns = ["_build", "**.ipynb_checkpoints"]
-html_theme = "furo"
+html_theme = "pydata_sphinx_theme"
 html_title = "ImageD11 " + release
+html_theme_options = {
+    "navbar_align": "left",
+    "show_nav_level": 1,
+    "navigation_depth": 2,
+    "icon_links": [
+        {
+            "name": "GitHub",
+            "url": "https://github.com/FABLE-3DXRD/ImageD11",
+            "icon": "fa-brands fa-github",
+        },
+    ],
+}
 
-# Notebooks are shown as saved in git (outputs, if any, are not refreshed)
-nb_execution_mode = "off"
+# Only self-contained notes/* notebooks (DeformationGradientTensor,
+# sigma_3_twins, sintheta_squared_geometry) execute during the docs build.
+# Notebooks that need beamline/test data, GUIs, or removed scipy APIs are excluded.
+nb_execution_mode = "auto"
+nb_execution_raise_on_error = True
+nb_kernel_rgx_aliases = {".*": "python3"}
+nb_execution_excludepatterns = [
+    "nbgui/*",
+    "nbgui/*/*",
+    "nbgui/*/*/*",
+    "notes/NotesOnNewDeformationGradientTensor*",
+    "notes/sample_shape*",
+    "notes/twin_variants*",
+    "notes/weight_gv_refine*",
+]
+myst_enable_extensions = ["dollarmath", "amsmath"]
 
 # API pages, generated at build time into api/ (gitignored)
 apidoc_modules = [
@@ -81,10 +114,20 @@ def copy_notebook(src, dst):
         cells.insert(0, {"cell_type": "markdown", "metadata": {}, "source": "# " + name})
         title_at = 0
     path = os.path.relpath(src, ROOT).replace(os.sep, "/")
-    note = (
-        "Source: [%s](%s%s). Shown as saved in git; "
-        "the documentation build does not run it." % (path, GITHUB, path)
+    excluded = any(
+        PurePosixPath(dst.replace(os.sep, "/")).match(pat)
+        for pat in nb_execution_excludepatterns
     )
+    if excluded:
+        note = (
+            "Source: [%s](%s%s). Shown as saved in git; "
+            "the documentation build does not run it." % (path, GITHUB, path)
+        )
+    else:
+        note = (
+            "Source: [%s](%s%s). Executed during the documentation build."
+            % (path, GITHUB, path)
+        )
     cells.insert(title_at + 1, {"cell_type": "markdown", "metadata": {}, "source": note})
     if not os.path.isdir(os.path.dirname(dst)):
         os.makedirs(os.path.dirname(dst))
@@ -92,8 +135,8 @@ def copy_notebook(src, dst):
         json.dump(nb, f)
 
 
-# Copy the notebooks into the source tree (nbgui/ and notes/ are gitignored)
-for folder in ("nbgui", "notes"):
+# Copy the notebooks and markdown docs into the source tree (all gitignored)
+for folder in ("nbgui", "notes", "rgb_colors"):
     shutil.rmtree(os.path.join(HERE, folder), ignore_errors=True)
 NBGUI = os.path.join(ROOT, "ImageD11", "nbGui")
 for src in glob.glob(os.path.join(NBGUI, "**", "*.ipynb"), recursive=True):
@@ -101,6 +144,19 @@ for src in glob.glob(os.path.join(NBGUI, "**", "*.ipynb"), recursive=True):
         copy_notebook(src, os.path.join(HERE, "nbgui", os.path.relpath(src, NBGUI)))
 for src in glob.glob(os.path.join(ROOT, "docs", "*.ipynb")):
     copy_notebook(src, os.path.join(HERE, "notes", os.path.basename(src)))
+
+with open(os.path.join(ROOT, "README.md")) as f:
+    readme_text = f.read().lstrip()
+if not readme_text.startswith("# "):
+    readme_text = "# Repository README\n\n" + readme_text
+with open(os.path.join(HERE, "readme.md"), "w") as f:
+    f.write(readme_text)
+
+RGB_COLORS = os.path.join(ROOT, "ImageD11", "rgb_colors")
+for rel in ("README.md", "ipf_colour_math.md", os.path.join("tools", "ipf_keys.md")):
+    dst = os.path.join(HERE, "rgb_colors", rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(os.path.join(RGB_COLORS, rel), dst)
 
 HISTORICAL_NOTE = """
 .. note::
