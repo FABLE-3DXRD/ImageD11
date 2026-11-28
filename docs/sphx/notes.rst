@@ -2,8 +2,9 @@
 Notes
 =====
 
-Short notebooks on geometry, strain and twinning, from ``docs/*.ipynb``. They
-are shown as saved in git; the documentation build does not run them.
+Short notebooks on geometry, strain and twinning, from ``docs/*.ipynb``.
+Self-contained notebooks are executed during the documentation build; notebooks
+that require external data are shown as saved in git.
 
 - :doc:`DeformationGradientTensor <notes/DeformationGradientTensor>` -- Strains from 3DXRD
 - :doc:`NotesOnNewDeformationGradientTensor <notes/NotesOnNewDeformationGradientTensor>` -- Finite strains

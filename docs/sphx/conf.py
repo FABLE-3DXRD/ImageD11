@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import sys
+from pathlib import PurePosixPath
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -113,10 +114,20 @@ def copy_notebook(src, dst):
         cells.insert(0, {"cell_type": "markdown", "metadata": {}, "source": "# " + name})
         title_at = 0
     path = os.path.relpath(src, ROOT).replace(os.sep, "/")
-    note = (
-        "Source: [%s](%s%s). Shown as saved in git; "
-        "the documentation build does not run it." % (path, GITHUB, path)
+    excluded = any(
+        PurePosixPath(dst.replace(os.sep, "/")).match(pat)
+        for pat in nb_execution_excludepatterns
     )
+    if excluded:
+        note = (
+            "Source: [%s](%s%s). Shown as saved in git; "
+            "the documentation build does not run it." % (path, GITHUB, path)
+        )
+    else:
+        note = (
+            "Source: [%s](%s%s). Executed during the documentation build."
+            % (path, GITHUB, path)
+        )
     cells.insert(title_at + 1, {"cell_type": "markdown", "metadata": {}, "source": note})
     if not os.path.isdir(os.path.dirname(dst)):
         os.makedirs(os.path.dirname(dst))
