@@ -1,50 +1,35 @@
-.. ImageD11 documentation master file, created by
-   sphinx-quickstart on Thu Sep 13 12:28:22 2012.
-   You can adapt this file completely to your liking, but it should at least
-   contain the root `toctree` directive.
+=======================
+ImageD11 Documentation
+=======================
 
-====================================
-Welcome to ImageD11's documentation!
-====================================
+ImageD11 is a Python package for identifying individual grains in spotty area
+detector X-ray diffraction images. It provides tools for peak searching,
+detector geometry calibration, indexing, unit-cell and orientation refinement,
+and 3DXRD / scanning 3DXRD grain mapping.
 
-Beware: you might find some of this information is out of date or wrong. Please
-fix anything you find that is wrong and send a pull request. This documentation
-lives in the docs/sphx part of the sources. The notebooks
-are shown as saved in git; the documentation build does not run them.
-
-ImageD11 is for identifying individual grains in spotty area detector
-diffraction images. It finds the spots and helps you to try to index them. After
-you index the spots you can then work on extracting useful information on a
-grain by grain basis. ImageD11 is intended to be complementary to the rest of
-the FABLE software. ImageD11 has a strong focus on fast preliminary data
-analysis which can be carried out during experiments in order to make decisions
-about the experimental setup etc.
-
-The package includes facilities for peak searching in two dimensional area
-detector images using a simple threshold. A graphical interface is available to
-assist with the calibration of the extracted peak positions and their
-transformation into scattering vectors (or g-vectors) in reciprocal space.In
-cases where "relatively few" grains are illuminated by the beam the package is
-capable of indexing the diffraction spots and refining unit cell parameters and
-orientation matrices. ImageD11 is mainly written using the python language, with
-a few extension modules in c for increased performance.
-
-
-The compiled C code is in the separate c2ImageD11 package, documented at
-https://fable-3dxrd.github.io/c2ImageD11/
-
-Contents:
+- Processing workflows live as Jupyter notebooks in ``ImageD11/nbGui``
+  (see :doc:`workflows`).
+- Short technical notes on strain, geometry and twinning live in ``docs/*.ipynb``
+  (see :doc:`notes`).
+- IPF colour mapping documentation is in :doc:`ipf_colors`.
+- General installation and project overview are in :doc:`readme` and
+  :doc:`installation`.
+- Compiled C extensions live in ``c2ImageD11``
+  (https://fable-3dxrd.github.io/c2ImageD11/) and ``bslz4_to_sparse``
+  (see :doc:`compiled`).
 
 .. toctree::
    :maxdepth: 1
+   :titlesonly:
 
+   readme
    installation
    workflows
    notes
+   ipf_colors
    historical/index
    api/modules
    compiled
-
 
 Indices and tables
 ==================
