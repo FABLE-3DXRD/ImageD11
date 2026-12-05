@@ -590,6 +590,9 @@ class PBP:
         self.fpks = fpks
         self.ds_tol = ds_tol
         self.etacut = etacut
+        # Check the name here, in the main process: the workers look it up
+        # in the Pool initializer, where an error respawns them forever.
+        sym_u.getgroup(symmetry)
         self.symmetry = symmetry
         self.foridx = foridx
         self.forgen = forgen
@@ -891,6 +894,9 @@ OMP_NUM_THREADS=1 PYTHONPATH={id11_code_path} python {python_script_path} \
         icolf_filename = hdf5 file to read. Allows mmap to be used. The
             voxel_mask peak index is read from its PBPPeakIndex group.
         """
+        # self.symmetry may have been changed since __init__: check it
+        # before the output file is opened and the workers start.
+        sym_u.getgroup(self.symmetry)
         if icolf_filename is not None:
             self.icolf_filename = icolf_filename
         
