@@ -6,12 +6,16 @@ error raised there makes the Pool respawn the worker forever, so a bad name
 """
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
 import numpy as np
 
-from ImageD11.sinograms import point_by_point
+if int(sys.version_info.major) == 2:
+    raise unittest.SkipTest('Skipping point_by_point tests on Python 2')
+else:
+    from ImageD11.sinograms import point_by_point
 
 
 class FakeDataSet(object):
