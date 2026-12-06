@@ -394,8 +394,7 @@ class refinegrains:
 
         if self.OMEGA_FLOAT:
             mat = thisgrain.ubi.copy()
-            gvT = numpy.ascontiguousarray(gv.T)
-            junk = cImageD11.score_and_refine(mat , gvT,
+            junk = cImageD11.score_and_refine(mat, (gv[0], gv[1], gv[2]),
                                             self.tolerance)
             hklf = numpy.dot( mat, gv )
             hkli = numpy.round( hklf )
@@ -712,7 +711,7 @@ class refinegrains:
                 [ self.scandata[s].sc,
                   self.scandata[s].fc ],
                 **self.parameterobj.parameters)
-            peaks_xyz = tmp.T.copy()
+            peaks_xyz = tmp.T if cImageD11.C2_BACKEND else tmp.T.copy()
             if not quiet:
             	print("Start first grain loop",time.time()-start)
             start = time.time()

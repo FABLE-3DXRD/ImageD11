@@ -253,8 +253,8 @@ def get_local_gv(si, sj, ystep, omega, sinomega, cosomega, xl, yl, zl):
     x_offset = sx * cosomega - sy * sinomega
     # compute local offset
     xl_local = xl - x_offset
-    # stack xl, yl, zl
-    xyz_local = np.column_stack((xl_local, yl, zl))
+    # pass SoA tuple directly (avoid (N, 3) copy)
+    xyz_local = (xl_local, yl, zl)
     # hold computed g-vectors
     gv = np.empty((len(cosomega), 3))
     # compute g-vectors from xyz
