@@ -23,6 +23,7 @@ except ImportError:
     env["PYTHONPATH"] = c2_target + (os.pathsep + pythonpath if pythonpath else "")
 
 # Run test suite with f2py backend
+env["IMAGED11_USE_C2"] = "0"
 print("\n=== Test suite: f2py backend ===")
 r1 = subprocess.run(
     [sys.executable, "-m", "pytest", "test/", "-v"],

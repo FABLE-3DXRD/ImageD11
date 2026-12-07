@@ -458,6 +458,21 @@ class columnfile(object):
         self.parameters = pars
         self.parameters.dumbtypecheck()
 
+    def _alloc_1d_col(self, name, n):
+        if name in self.titles:
+            col = getattr(self, name)
+            if (
+                isinstance(col, np.ndarray)
+                and col.ndim == 1
+                and col.shape[0] == n
+                and col.dtype == np.float64
+                and col.flags.c_contiguous
+                and col.flags.writeable
+                and col.base is None
+            ):
+                return col
+        return np.empty(n, float)
+
     def updateGV(self, pars=None, translation=None, fast=True ):
         """ This only computes gvectors """
         if pars is not None:
@@ -478,9 +493,11 @@ class columnfile(object):
             tz = pars.get('t_z')
         if fast:
             computer = transform.Ctransform( pars.parameters )
-            gve = computer.sf2gv( sc, fc, self.omega, tx, ty, tz )
+            n = len(sc)
+            gve = tuple(self._alloc_1d_col(name, n) for name in ('gx', 'gy', 'gz'))
+            computer.sf2gv( sc, fc, self.omega, tx, ty, tz, out=gve )
             for i, name in enumerate(('gx','gy','gz')):
-                self.addcolumn( gve[:,i], name )
+                self.addcolumn( gve[i], name )
         else:
             self.updateGeometry( pars = pars, translation=translation, fast=fast )
 
@@ -514,12 +531,18 @@ class columnfile(object):
                 ty = pars.get('t_y')
                 tz = pars.get('t_z')
             computer = transform.Ctransform( pars.parameters )
-            xyz = computer.sf2xyz( sc, fc )
+            n = len(sc)
+            xyz = tuple(self._alloc_1d_col(name, n) for name in ('xl', 'yl', 'zl'))
+            computer.sf2xyz( sc, fc, out=xyz )
             for i, name in enumerate(('xl','yl','zl')):
-                self.addcolumn( xyz[:,i], name )
-            out = computer.xyz2geometry( xyz, self.omega, tx, ty, tz )
+                self.addcolumn( xyz[i], name )
+            out = tuple(
+                self._alloc_1d_col(name, n)
+                for name in ("tth", "eta", "ds", "gx", "gy", "gz")
+            )
+            computer.xyz2geometry( xyz, self.omega, tx, ty, tz, out=out )
             for i,name in enumerate(("tth", "eta", "ds", "gx", "gy", "gz")):
-                self.addcolumn( out[:,i], name )
+                self.addcolumn( out[i], name )
         else:
             pars = { name : pars.parameters[name] for name in pars.parameters }
             if translation is not None:
