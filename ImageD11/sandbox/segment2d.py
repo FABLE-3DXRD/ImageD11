@@ -245,10 +245,8 @@ class maskcut(imgfilt):
         if self.output is None:
             self.output = np.empty( input.shape, np.uint8)
         sigma = self.sigma
-        m, s = cImageD11.array_mean_var_msk(input.ravel(), self.output.ravel(), 
-                                            cut=self.sigma,
-                                            n = 4,
-                                            verbose=0)
+        m, s = cImageD11.array_mean_var_msk(input.ravel(), self.output.ravel(),
+                                            4, self.sigma, 0)
         return self.output
 
 

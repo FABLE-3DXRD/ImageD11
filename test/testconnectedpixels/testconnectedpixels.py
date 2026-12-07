@@ -158,7 +158,7 @@ class testbloboverlaps(unittest.TestCase):
         r2 = cImageD11.blobproperties(data2, bl2, np2, omega=10.0)
 
         cImageD11.bloboverlaps(bl1,np1,r1,
-                                     bl2,np2,r2, verbose=0)
+                                     bl2,np2,r2, 0)
         # check r1 is zeroed
         err = np.sum(np.ravel(r1))
         self.assertAlmostEqual(err,0.,6)
@@ -195,7 +195,7 @@ class testbloboverlaps(unittest.TestCase):
         r2 = cImageD11.blobproperties(data2, bl2, np2)
 
         cImageD11.bloboverlaps(bl1,np1,r1,
-                                     bl2,np2,r2, verbose=0)
+                                     bl2,np2,r2, 0)
         # check which peaks are zeroed
         self.assertAlmostEqual(np.sum(r1[1]),0.,6)
         self.assertAlmostEqual(np.sum(r1[2]),0.,6)
@@ -230,7 +230,7 @@ class testbloboverlaps(unittest.TestCase):
         r2 = cImageD11.blobproperties(data2, bl2, np2)
 
         cImageD11.bloboverlaps(bl1,np1,r1,
-                                     bl2,np2,r2, verbose=0)
+                                     bl2,np2,r2, 0)
 
         # check which peaks are zeroed
         self.assertAlmostEqual(np.sum(r1[0]),0.,6)
