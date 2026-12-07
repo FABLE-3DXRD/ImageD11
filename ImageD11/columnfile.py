@@ -703,7 +703,7 @@ try:
         col.sortedby = g.attrs.get('sorted_by', None)
         col.nrows = len( g[newtitles[0]] )
         for name in newtitles:
-            col.addcolumn( g[name][:].copy(), name )
+            col.addcolumn( g[name][:], name )
         h.close()
         return col
 

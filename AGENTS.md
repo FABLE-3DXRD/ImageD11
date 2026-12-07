@@ -21,6 +21,7 @@ for trivial tasks use judgment.
 
 ## 3. Surgical changes
 
+- Keep patches minimalist and easy to review: one small, focused change per PR; split unrelated cleanups or behaviour changes into separate PRs.
 - Every changed line must trace to the request.
 - Do not "improve" adjacent code, comments or formatting. Match the existing style.
 - Mention unrelated dead code; do not delete it. Remove only what your change orphaned.
