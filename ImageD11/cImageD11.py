@@ -307,6 +307,10 @@ if not C2_BACKEND:
 
         return buf, copy_back
 
+    def _wraps_legacy(orig):
+        assigned = tuple(a for a in functools.WRAPPER_ASSIGNMENTS if hasattr(orig, a))
+        return functools.wraps(orig, assigned=assigned)
+
     _orig_compute_xlylzl = compute_xlylzl
     _orig_compute_xlylzl_xpos_variable = compute_xlylzl_xpos_variable
     _orig_compute_geometry = compute_geometry
@@ -318,7 +322,7 @@ if not C2_BACKEND:
     _orig_splat = splat
     _orig_score_gvec_z = score_gvec_z
 
-    @functools.wraps(_orig_compute_xlylzl)
+    @_wraps_legacy(_orig_compute_xlylzl)
     def compute_xlylzl(s, f, p, r, dist, xlylzl):
         buf, cb = _planes_out_prepare(xlylzl, 3)
         res = _orig_compute_xlylzl(
@@ -333,7 +337,7 @@ if not C2_BACKEND:
             cb()
         return res
 
-    @functools.wraps(_orig_compute_xlylzl_xpos_variable)
+    @_wraps_legacy(_orig_compute_xlylzl_xpos_variable)
     def compute_xlylzl_xpos_variable(s, f, p, r, dist, xpos, xlylzl):
         buf, cb = _planes_out_prepare(xlylzl, 3)
         res = _orig_compute_xlylzl_xpos_variable(
@@ -349,7 +353,7 @@ if not C2_BACKEND:
             cb()
         return res
 
-    @functools.wraps(_orig_compute_geometry)
+    @_wraps_legacy(_orig_compute_geometry)
     def compute_geometry(xlylzl, omega, omegasign, wvln, wedge, chi, t, out):
         xyz_in = _planes_to_aos_in(xlylzl, 3)
         buf, cb = _planes_out_prepare(out, 6)
@@ -367,7 +371,7 @@ if not C2_BACKEND:
             cb()
         return res
 
-    @functools.wraps(_orig_compute_gv)
+    @_wraps_legacy(_orig_compute_gv)
     def compute_gv(xlylzl, omega, omegasign, wvln, wedge, chi, t, gv):
         xyz_in = _planes_to_aos_in(xlylzl, 3)
         buf, cb = _planes_out_prepare(gv, 3)
@@ -385,29 +389,29 @@ if not C2_BACKEND:
             cb()
         return res
 
-    @functools.wraps(_orig_score)
+    @_wraps_legacy(_orig_score)
     def score(ubi, gv, tol):
         return _orig_score(ubi, _planes_to_aos_in(gv, 3), tol)
 
-    @functools.wraps(_orig_score_and_refine)
+    @_wraps_legacy(_orig_score_and_refine)
     def score_and_refine(ubi, gv, tol):
         return _orig_score_and_refine(ubi, _planes_to_aos_in(gv, 3), tol)
 
-    @functools.wraps(_orig_score_and_assign)
+    @_wraps_legacy(_orig_score_and_assign)
     def score_and_assign(ubi, gv, tol, drlv2, labels, label):
         return _orig_score_and_assign(
             ubi, _planes_to_aos_in(gv, 3), tol, drlv2, labels, label
         )
 
-    @functools.wraps(_orig_refine_assigned)
+    @_wraps_legacy(_orig_refine_assigned)
     def refine_assigned(ubi, gv, labels, label):
         return _orig_refine_assigned(ubi, _planes_to_aos_in(gv, 3), labels, label)
 
-    @functools.wraps(_orig_splat)
+    @_wraps_legacy(_orig_splat)
     def splat(rgba, gve, u, npx):
         return _orig_splat(rgba, _planes_to_aos_in(gve, 3), u, npx)
 
-    @functools.wraps(_orig_score_gvec_z)
+    @_wraps_legacy(_orig_score_gvec_z)
     def score_gvec_z(ubi, ub, gv, g0, g1, g2, e, recompute):
         gv_in = _planes_to_aos_in(gv, 3)
         b0, cb0 = _planes_out_prepare(g0, 3, copy_in=True)
