@@ -30,9 +30,12 @@ Sensitivities (see reports/relocation_real_data.md):
 """
 from __future__ import print_function, division
 
+import os
+import json
+
 import numpy as np
 
-from ImageD11 import transform
+from ImageD11 import transform, parameters
 from ImageD11 import friedel_pairs as fp
 
 # parameters that can be refined, and their typical scale (one unit of the
@@ -66,6 +69,14 @@ def guess_tol_dg_rel(ds, pars, y0, dty_unit, margin=1.5, floor=1e-3):
     return max(margin * 2. * R / pars.get('distance'), floor)
 
 
+def is_half_acquisition(cf):
+    """
+    True for a 180 deg omega range (same test as friedel_pairs.PeakSubsets):
+    no omega pairs (they are 180 deg apart) and no quadruplets.
+    """
+    return bool(cf.omega.max() - cf.omega.min() < 181)
+
+
 def scan_intensity(cf, ds):
     """ total intensity of the peaks of each dty scan (ds.ybincens order) """
     edges = np.asarray(ds.ybinedges)
@@ -83,22 +94,30 @@ def fit_y0_dty_symmetry(cf, ds, y0_guess, half_range=None, n_steps=401,
     loss is
         mean_d [ (I(y0 + d) - I(y0 - d)) / (I(y0 + d) + I(y0 - d)) ]^2
     over the d where both sides are inside the scanned range.
+    For a 180 deg acquisition, mirror scans no longer see the same
+    reflections; the profile is only symmetric for a roughly cylindrical
+    sample (I(dty) ~ chord length), so this y0 is approximate.
 
-    half_range : trial y0 within y0_guess +- half_range (default: 3 steps)
+    half_range : trial y0 within y0_guess +- half_range (default: a quarter
+                 of the dty range, so that a y0_guess far off is still found)
     Returns y0 (minimum of the loss, refined by a parabola), and the
     (trial y0, loss) arrays.
     """
     y = np.asarray(ds.ybincens, dtype=float)
     I = scan_intensity(cf, ds)
+    real = getattr(ds, 'ybin_real_mask', None)    # drop the bins padded by correct_bins_for_half_scan
+    if real is not None and len(real) == len(y):
+        y, I = y[real], I[real]
     step = np.median(np.diff(y))
+    n_min = max(3, len(y) // 8)                    # trials with too few mirror scans are ignored
     if half_range is None:
-        half_range = 3 * step
+        half_range = 0.25 * (y[-1] - y[0])
     trials = y0_guess + np.linspace(-half_range, half_range, n_steps)
     d = np.arange(1, len(y)) * step
     loss = np.full(len(trials), np.nan)
     for k, t in enumerate(trials):
         dd = d[(t + d <= y[-1]) & (t - d >= y[0])]
-        if len(dd) < 3:
+        if len(dd) < n_min:
             continue
         hi = np.interp(t + dd, y, I)
         lo = np.interp(t - dd, y, I)
@@ -118,7 +137,7 @@ def fit_y0_dty_symmetry(cf, ds, y0_guess, half_range=None, n_steps=401,
         ax[0].plot(trials, loss, '-')
         ax[0].axvline(y0_guess, color='k', ls=':', label='start %.3f' % y0_guess)
         ax[0].axvline(y0, color='r', ls='--', label='fit %.3f' % y0)
-        ax[0].set(xlabel='trial y0', ylabel='symmetry loss',
+        ax[0].set(xlabel='trial y0', ylabel='symmetry loss', yscale='log',
                   title='y0 from mirror scan intensities')
         ax[0].legend()
         ax[1].plot(y - y0, I, '.-', label='I(dty)')
@@ -188,14 +207,89 @@ def fit_y0_quadruplets(cf, quads, y0_guess, n_iter=5, clip=3.):
     return y0, sigma, int(use.sum()), sc
 
 
-def pair_summary(cf):
-    """ number of pairs of each type and of quadruplets """
-    for pt in PAIR_TYPES:
-        col = pt + '_pair_id'
-        if col in cf.titles:
-            print('{:<12s} {:>9d} pairs'.format(pt, (cf.getcolumn(col) >= 0).sum() // 2))
-    if 'quadruplet_id' in cf.titles:
-        print('{:<12s} {:>9d}'.format('quadruplets', (cf.quadruplet_id >= 0).sum() // 4))
+def fit_y0_sharpness(cf, ds, y0_guess, pair_type='eta', half_range=None, bin_size=None,
+                     n_coarse=41, n_fine=41, n_shifts=3, max_pairs=200000, seed=0,
+                     doplot=True):
+    """
+    y0 from the sharpness of the source map of one pair type (eta pairs by
+    default), as the rotation centre in tomography. The source of a pair
+    located from dty and omega moves by about dy0 when y0 is off by dy0, in a
+    direction that turns with omega: a wrong y0 blurs each point of the map
+    into an arc of radius ~dy0. y0 is the minimum of the map entropy
+    (see sharpness), searched on a coarse grid (y0_guess +- half_range),
+    then on a fine grid (+- 2 coarse steps around the best one), refined by a
+    parabola through the 5 lowest points.
+    Independent of the detector geometry (dty and omega only); works for
+    180 deg acquisitions (no quadruplets needed).
+
+    half_range : default the larger of 5 dty steps and 10 % of the dty range
+    bin_size   : map bins, default a quarter of the dty step
+    n_shifts   : the entropy is averaged over n_shifts^2 grids shifted by
+                 bin_size / n_shifts (smooths the binning noise)
+    max_pairs  : random subset of the pairs (time)
+    Returns y0, and the (trial y0, entropy) arrays of the fine grid.
+    """
+    i1, i2 = fp.get_pairs(cf, pair_type)
+    if len(i1) > max_pairs:
+        keep = np.sort(np.random.RandomState(seed).choice(len(i1), max_pairs, replace=False))
+        i1, i2 = i1[keep], i2[keep]
+    yc = np.asarray(ds.ybincens, dtype=float)
+    ystep = float(np.median(np.diff(yc)))
+    if half_range is None:
+        half_range = max(5 * ystep, 0.1 * (yc.max() - yc.min()))
+    if bin_size is None:
+        bin_size = ystep / 4.
+    r = np.max(np.abs(yc - y0_guess)) + half_range + 2 * bin_size
+    n = int(np.ceil(r / bin_size))
+    bins = np.arange(-n, n + 1) * bin_size
+    shifts = np.arange(n_shifts) * bin_size / n_shifts
+
+    def entropy(y0):
+        # mean over n_shifts x n_shifts shifted grids: less binning noise
+        sx, sy = fp.locate_pairs_dty_omega(cf, (i1, i2), ds, y0=y0)
+        sx, sy = sx[i1], sy[i1]
+        return np.mean([sharpness(sx + dx, sy + dy, bins)['entropy'] for dx in shifts for dy in shifts])
+
+    tc = y0_guess + np.linspace(-half_range, half_range, n_coarse)
+    ec = np.array([entropy(t) for t in tc])
+    step = tc[1] - tc[0]
+    tbest = tc[np.nanargmin(ec)]
+    tf = tbest + np.linspace(-2 * step, 2 * step, n_fine)
+    ef = np.array([entropy(t) for t in tf])
+    k = int(np.nanargmin(ef))
+    y0 = tf[k]
+    sel = slice(max(k - 2, 0), min(k + 3, len(tf)))
+    if sel.stop - sel.start == 5:
+        a, b, c = np.polyfit(tf[sel], ef[sel], 2)
+        if a > 0 and abs(-b / (2 * a) - y0) < 2 * (tf[1] - tf[0]):
+            y0 = -b / (2 * a)
+    if doplot:
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(1, 2, figsize=(12, 4))
+        ax[0].plot(tc, ec, '.-')
+        ax[0].axvline(y0_guess, color='k', ls=':', label='start %.3f' % y0_guess)
+        ax[0].axvline(y0, color='r', ls='--', label='fit %.4f' % y0)
+        ax[0].set(xlabel='trial y0', ylabel='entropy (lower = sharper)',
+                  title='%s pair map, coarse' % pair_type)
+        ax[0].legend()
+        ax[1].plot(tf, ef, '.-')
+        ax[1].axvline(y0, color='r', ls='--')
+        ax[1].set(xlabel='trial y0', ylabel='entropy', title='fine')
+        fig.tight_layout()
+    return y0, tf, ef
+
+
+def pair_summary(cf, pair_types=PAIR_TYPES):
+    """ number of pairs (quadruplets) and fraction of paired peaks / intensity, per pair type """
+    I = cf.sum_intensity
+    print('{:<12s} {:>10s} {:>14s} {:>17s}'.format('pair type', 'number', 'peaks paired', 'intensity paired'))
+    rows = [(pt, pt + '_pair_id', 2) for pt in pair_types] + [('quadruplets', 'quadruplet_id', 4)]
+    for name, col, n in rows:
+        if col not in cf.titles:
+            continue
+        m = cf.getcolumn(col) >= 0
+        print('{:<12s} {:>10d} {:>13.1f}% {:>16.1f}%'.format(
+            name, m.sum() // n, 100. * m.mean(), 100. * I[m].sum() / I.sum()))
 
 
 # --------------------------------------------------------------------------
@@ -365,6 +459,7 @@ class GeometryFit(object):
                              % (bad, sorted(PARAM_SCALES)))
         p_start = self.values(names)
         self.keep = [np.isfinite(r).all(axis=1) for r in self.residuals()]
+        cost_start = self.cost()
         for i in range(n_clip + 1 if clip is not None else 1):
             self._fit(names, loss, f_scale, bounds, verbose)
             if clip is None or i == n_clip:
@@ -375,6 +470,8 @@ class GeometryFit(object):
                 mad = np.nanmedian(np.abs(a[self.keep[j]] - med))
                 self.keep[j] = np.isfinite(a) & (a <= med + clip * 1.4826 * mad)
         self.result['start'] = p_start
+        self.result['cost_start'] = cost_start
+        self.result['cost_end'] = self.cost()
         self.result['kept'] = dict((d.pair_type, (int(k.sum()), d.n))
                                    for d, k in zip(self.data, self.keep))
         return self.result
@@ -429,11 +526,15 @@ class GeometryFit(object):
             return
         if 'kept' in r:
             print('pairs used: ' + ', '.join('%s %d / %d' % (pt, k, n) for pt, (k, n) in r['kept'].items()))
-        print('{} residuals, {} inliers ({:.1f} %), robust scale {:.3g} mrad'.format(
+        print('{} residuals, {} inliers ({:.1f} %), robust scale {:.4g} mrad'.format(
             r['n_res'], r['n_inliers'], 100. * r['n_inliers'] / r['n_res'], 1e3 * r['f_scale']))
-        print('{:<10s} {:>14s} {:>14s} {:>12s} {:>10s}'.format('parameter', 'start', 'refined', 'change', 'sigma'))
+        print('{:<10s} {:>16s} {:>16s} {:>12s} {:>10s}'.format('parameter', 'start', 'refined', 'change', 'sigma'))
         for n, a, b, e in zip(r['names'], r['start'], r['values'], r['errors']):
-            print('{:<10s} {:>14.6g} {:>14.6g} {:>12.4g} {:>10.2g}'.format(n, a, b, b - a, e))
+            print('{:<10s} {:>16.9g} {:>16.9g} {:>12.4g} {:>10.3g}'.format(n, a, b, b - a, e))
+        if 'cost_start' in r:
+            print('median pair residual (mrad), start -> refined:')
+            for pt in r['cost_start']:
+                print('  {:<12s} {:.5g} -> {:.5g}'.format(pt, r['cost_start'][pt], r['cost_end'][pt]))
         if len(r['names']) > 1:
             print('correlations:')
             print(' ' * 10 + ''.join('{:>10s}'.format(n) for n in r['names']))
@@ -464,7 +565,11 @@ class GeometryFit(object):
 
 
 def plot_profiles(gf, names, half_ranges, n=21):
-    """ 1D profiles of the median pair residual around the current values (one panel per parameter) """
+    """
+    1D profiles of the median pair residual around the current values (one
+    panel per parameter), each parameter moved alone over +- half_ranges[name]
+    in n steps. Display only: the least-squares fit does not use these steps.
+    """
     import matplotlib.pyplot as plt
     fig, axes = plt.subplots(1, len(names), figsize=(4 * len(names), 3.5),
                              layout='constrained', squeeze=False)
@@ -478,18 +583,34 @@ def plot_profiles(gf, names, half_ranges, n=21):
     return fig, axes
 
 
-def plot_residuals(gf, title=''):
-    """ histogram of the pair residuals (mrad), one curve per pair type """
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(6, 4))
+def residual_norms(gf):
+    """ {pair_type: |residual| (mrad) of the pairs used in the fit} at the current parameters """
+    out = {}
     for d, r, k in zip(gf.data, gf.residuals(), gf.keep):
         a = 1e3 * np.sqrt((r * r).sum(axis=1))[k]
-        a = a[np.isfinite(a)]
-        h, e = np.histogram(a, bins=np.linspace(0, np.percentile(a, 99), 100))
-        ax.plot(0.5 * (e[1:] + e[:-1]), h, label='%s (median %.3f)' % (d.pair_type, np.median(a)))
-    ax.set(xlabel='pair residual |g1 -+ g2| / |g| (mrad)', ylabel='pairs', title=title)
-    ax.legend()
-    return fig, ax
+        out[d.pair_type] = a[np.isfinite(a)]
+    return out
+
+
+def plot_residuals(res_list, titles):
+    """
+    Histograms of the pair residuals (mrad), one panel per entry of
+    res_list (dicts from residual_norms, e.g. before / after the fit), one
+    curve per pair type. Same logarithmic bins on all panels.
+    """
+    import matplotlib.pyplot as plt
+    a = np.concatenate([v for res in res_list for v in res.values()])
+    a = a[a > 0]
+    bins = np.logspace(np.log10(np.percentile(a, 0.1)), np.log10(np.percentile(a, 99.9)), 100)
+    fig, axes = plt.subplots(1, len(res_list), figsize=(6 * len(res_list), 4), sharex=True, squeeze=False)
+    for ax, res, title in zip(axes[0], res_list, titles):
+        for pt, v in res.items():
+            h, e = np.histogram(v, bins=bins)
+            ax.plot(np.sqrt(e[1:] * e[:-1]), h, label='%s (median %.4g)' % (pt, np.median(v)))
+        ax.set(xscale='log', xlabel='pair residual |g1 -+ g2| / |g| (mrad)', ylabel='pairs', title=title)
+        ax.legend()
+    fig.tight_layout()
+    return fig, axes
 
 
 # --------------------------------------------------------------------------
@@ -530,7 +651,7 @@ def sharpness(sx, sy, bins):
     return {'energy': (p * p).sum() * p.size, 'entropy': -(nz * np.log(nz)).sum()}
 
 
-def plot_maps(maps_list, labels, bins, title=''):
+def plot_maps(maps_list, labels, bins, title='', cmap='viridis'):
     """ grid of (sx, sy) maps: rows = geometry (labels), columns = pair types """
     import matplotlib.pyplot as plt
     pts = [pt for pt in PAIR_TYPES if pt in maps_list[0]]
@@ -542,10 +663,56 @@ def plot_maps(maps_list, labels, bins, title=''):
             ok = np.isfinite(sx) & np.isfinite(sy)
             h = np.histogram2d(sx[ok], sy[ok], bins=bins)[0]
             ax = axes[row][col]
-            ax.pcolormesh(bins, bins, h.T, cmap='gray_r', vmax=np.percentile(h[h > 0], 99) if (h > 0).any() else 1)
+            ax.pcolormesh(bins, bins, h.T, cmap=cmap, vmax=np.percentile(h[h > 0], 99) if (h > 0).any() else 1)
             s = sharpness(sx, sy, bins)
             ax.set(aspect='equal', xlabel='sx', ylabel='sy',
                    title='{} | {}\nenergy {:.1f} (higher = sharper)\nentropy {:.2f} (lower = sharper)'.format(
                        lab, pt, s['energy'], s['entropy']))
     fig.suptitle(title)
     return fig, axes
+
+
+# --------------------------------------------------------------------------
+#  Save
+# --------------------------------------------------------------------------
+def save_pars_json(pars, parfile_start, folder, geometry_name='geometry_fpairs.par',
+                   json_name='pars.json'):
+    """
+    Write the refined geometry and a pars.json in folder (the dataset folder):
+
+    - folder/geometry_fpairs.par: the geometry parameters of pars (cell and
+      phase parameters removed);
+    - folder/pars.json: {"geometry": {"file": "geometry_fpairs.par"},
+      "phases": ...}. The phases are those of parfile_start (absolute paths)
+      if it is a json file; if it is a .par file with cell parameters, one
+      phase "phase" pointing to it; otherwise none.
+
+    An existing json file is never renamed or changed if it is
+    parfile_start (it may be shared by other datasets): the new one is then
+    written as <json_name>_fpairs.json. Otherwise folder/json_name is
+    (over)written.
+    Returns the path of the json file (to set ds.parfile).
+    """
+    geometry, _ = parameters.AnalysisSchema.split_parameters_objs(pars)
+    if 'filename' in geometry.parameters:
+        del geometry.parameters['filename']
+    geometry_path = os.path.join(folder, geometry_name)
+    geometry.saveparameters(geometry_path)
+
+    phases = {}
+    if parfile_start.endswith('json'):
+        with open(parfile_start) as f:
+            old = json.load(f)
+        for name, entry in old.get('phases', {}).items():
+            phases[name] = {'file': os.path.normpath(parameters.rel_to_absolute(entry['file'], parfile_start))}
+    else:
+        _, ph = parameters.AnalysisSchema.split_parameters_objs(parameters.from_file(parfile_start))
+        if any('cell' in k for k in ph.parameters):
+            phases['phase'] = {'file': os.path.abspath(parfile_start)}
+
+    json_path = os.path.join(folder, json_name)
+    if os.path.realpath(json_path) == os.path.realpath(parfile_start):
+        json_path = os.path.splitext(json_path)[0] + '_fpairs.json'
+    with open(json_path, 'w') as f:
+        f.write(json.dumps({'geometry': {'file': geometry_name}, 'phases': phases}, indent=2))
+    return json_path
