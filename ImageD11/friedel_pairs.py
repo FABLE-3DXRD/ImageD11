@@ -1026,6 +1026,7 @@ class FriedelPairIndexer:
                                      extended_bin_search=False,
                                      n_workers=-1,
                                      timeout = 120, 
+                                     max_time = None,
                                      reset_psub = False,
                                      doplot = True):
         """
@@ -1052,6 +1053,15 @@ class FriedelPairIndexer:
                         -1 = use all available cores
         timeout       : None | float; time limit (s) per chunk, see
                         match_pairs (t_max). Default 120 s; None: no limit.
+        max_time      : None | float; time limit (s) for the whole run (from
+                        the call, autoscale pilot included). Chunks not
+                        started by then are skipped, and a chunk in progress
+                        gets the time left as its limit: their peaks stay
+                        unpaired. The chunks are then run in a random order
+                        (fixed seed), so that the pairs found are spread over
+                        the whole dataset. Useful when a robust subset of
+                        pairs is enough (e.g. to fit the geometry). None: no
+                        limit.
         filter_mode   : ignored, kept for backward compatibility.
                         
         Returns
@@ -1061,6 +1071,7 @@ class FriedelPairIndexer:
         """
         global _shared_cf
 
+        deadline = None if max_time is None else time.time() + max_time
         pair_type = _CHUNK_PAIR_TYPE[chunk_type]
         self.logger.info('--- MATCH FRIEDEL PAIRS [%s pairs] ---', pair_type)
 
@@ -1123,14 +1134,19 @@ class FriedelPairIndexer:
             else:
                 idx1, idx2 = self.PeakSubsets.select_pair(pid, chunk_type, return_as='idx')
 
-            worker_args.append((
-                pid, idx1, idx2, pair_type,
-                self._pairing_kwargs(n_threads=1, verbose=verbose,
-                                     t_max=timeout, warn_saturated=False),
-            ))
+            kw = self._pairing_kwargs(n_threads=1, verbose=verbose,
+                                      t_max=timeout, warn_saturated=False)
+            kw['warn_timeout'] = False
+            kw['deadline'] = deadline
+            worker_args.append((pid, idx1, idx2, pair_type, kw))
 
         self.logger.info('  %d chunks  |  %d worker(s)  |  %d cores available',
             len(worker_args), n_workers, n_cores)
+        if max_time is not None:
+            # random chunk order (fixed seed): with a time limit, the chunks
+            # searched are spread over the whole dataset (dty, omega, eta)
+            perm = np.random.RandomState(0).permutation(len(worker_args))
+            worker_args = [worker_args[i] for i in perm]
 
         _shared_cf = self.cf
 
@@ -1164,6 +1180,15 @@ class FriedelPairIndexer:
                 'the tolerances: some pairs may be missed. Increase '
                 'k_neighbours or tighten the tolerances.', sum(n_sat),
                 sum(1 for n in n_sat if n > 0), len(n_sat), self.k_neighbours)
+        # one time limit warning for all chunks
+        n_out = [o.get('n_timed_out', 0) for o in self.outputs]
+        n_skip = sum(1 for o in self.outputs if o.get('skipped', False))
+        if sum(n_out) > 0 or n_skip > 0:
+            self.logger.warning(
+                'time limit: %d chunks of %d skipped (max_time = %s s) and %d '
+                'peaks not searched in %d chunks (timeout = %s s): their '
+                'peaks stay unpaired.', n_skip, len(self.outputs), max_time,
+                sum(n_out), sum(1 for n in n_out if n > 0), timeout)
 
         # -- 4. Merge ---------------------------------------------------------
         self.logger.info('--- MERGING OUTPUTS ---')
@@ -1820,6 +1845,7 @@ def match_pairs(cf, idx1, idx2,
                 block_size=500000,
                 t_max=120,
                 warn_saturated=True,
+                warn_timeout=True,
                 verbose=True):
     """
     Find Friedel pairs between two subsets of cf defined by idx1, idx2.
@@ -1897,6 +1923,9 @@ def match_pairs(cf, idx1, idx2,
     warn_saturated : bool -- log the k_neighbours warning (see above). The
                   count is always returned as 'n_saturated', so that chunk mode
                   can log one warning for all chunks.
+    warn_timeout : bool -- log a warning when t_max stops the search. The
+                  number of peaks not searched is always returned as
+                  'n_timed_out' (chunk mode logs one warning for all chunks).
     verbose     : bool
 
     result dict: keys 'idx', 'pair_id', 'd_gv', 'dist'
@@ -1924,7 +1953,8 @@ def match_pairs(cf, idx1, idx2,
              'pair_id': np.array([], dtype=int),
              'd_gv'   : np.array([], dtype=float),
              'dist'   : np.array([], dtype=float),
-             'n_saturated': 0}
+             'n_saturated': 0,
+             'n_timed_out': 0}
     if n_total == 0:
         _print('  WARNING: empty subset -- returning empty output.')
         return empty
@@ -1968,17 +1998,20 @@ def match_pairs(cf, idx1, idx2,
     rows_left = np.nonzero(free1)[0]
     R, C, D = [], [], []
     n_saturated = 0
+    n_timed_out = 0
     if free2.any() and len(rows_left):
         cols_left = np.nonzero(free2)[0]
         tree2_left = scipy.spatial.cKDTree(space2[cols_left])
         for b in range(0, len(rows_left), block_size):
             elapsed = _perf_counter() - t_start
             if t_max is not None and elapsed > t_max:
-                logger.warning(
-                    'match_pairs timed out after %.1f s: %d of %d peaks not '
-                    'searched stay unpaired. Increase t_max, tighten the '
-                    'tolerances or use chunks.', elapsed,
-                    len(rows_left) - b, len(idx1))
+                n_timed_out = len(rows_left) - b
+                if warn_timeout:
+                    logger.warning(
+                        'match_pairs timed out after %.1f s: %d of %d peaks not '
+                        'searched stay unpaired. Increase t_max, tighten the '
+                        'tolerances or use chunks.', elapsed,
+                        n_timed_out, len(idx1))
                 break
             rb = rows_left[b:b + block_size]
             d, j = _kdtree_query(tree2_left, space1[rb], k_neighbours,
@@ -2029,6 +2062,7 @@ def match_pairs(cf, idx1, idx2,
     if n_pairs < 1:
         _print('  WARNING: No pairs found -- returning empty output.')
         empty['n_saturated'] = n_saturated
+        empty['n_timed_out'] = n_timed_out
         return empty
 
     idx1_paired = idx1[rows]
@@ -2051,13 +2085,31 @@ def match_pairs(cf, idx1, idx2,
             'pair_id': pid_out,
             'd_gv'   : dgv_out,
             'dist'   : dist_out,
-            'n_saturated': n_saturated}
+            'n_saturated': n_saturated,
+            'n_timed_out': n_timed_out}
 
 
 def _worker_match_pairs(args):
-    """ Module-level worker function for parallelised chunk pairing """
+    """
+    Module-level worker function for parallelised chunk pairing.
+    kwargs may hold 'deadline' (time.time() value, or None): a chunk
+    started after it is skipped ('skipped' in the output), otherwise its
+    t_max is cut to the time left.
+    """
     pid, idx1, idx2, pair_type, kwargs = args
+    kwargs = dict(kwargs)
+    deadline = kwargs.pop('deadline', None)
+    skipped = False
+    if deadline is not None:
+        left = deadline - time.time()
+        if left <= 0:
+            idx1, idx2 = idx1[:0], idx2[:0]
+            skipped = True
+        else:
+            t_max = kwargs.get('t_max')
+            kwargs['t_max'] = left if t_max is None else min(t_max, left)
     out = match_pairs(_shared_cf, idx1, idx2, pair_type=pair_type, **kwargs)
+    out['skipped'] = skipped
     return pid, out
 
 def _worker_initializer():
@@ -2364,6 +2416,21 @@ def guess_dty_unit_from_ds(ds, default=1.):
                    'dty_unit or add the motor to DTY_MOTOR_UNITS.',
                    motor, default)
     return default
+
+
+# Name of the dty unit for plot labels, from the values of DTY_MOTOR_UNITS
+# (length of one dty unit in micron).
+DTY_UNIT_NAMES = {1.: 'um', 1000.: 'mm'}
+
+
+def dty_unit_name(dty_unit):
+    """
+    Name of one dty unit for plot labels: 'um' for dty_unit = 1, 'mm' for
+    1000 (see DTY_MOTOR_UNITS, DTY_UNIT_NAMES); otherwise
+    'x <dty_unit> um'.
+    """
+    name = DTY_UNIT_NAMES.get(float(dty_unit))
+    return name if name is not None else 'x %g um' % dty_unit
 
 
 def _omegasign(cf):
@@ -2925,9 +2992,10 @@ def plot_geometry_update(cf, residual, tol_pair=np.inf, bins=200, zoom=0.1):
     """
     Check of update_geometry_fpairs, on the peaks with a finite pair
     residual (residual: cf-length array returned by update_geometry_fpairs):
-    - corrected minus raw 2theta against raw 2theta: the shift should be
-      smooth in 2theta (sample size / distance); isolated points far from
-      the band are suspicious pairs;
+    - corrected minus raw 2theta against raw 2theta, for the pairs kept
+      (residual <= tol_pair): the shift should be smooth in 2theta (sample
+      size / distance); isolated points far from the band are suspicious
+      pairs;
     - histogram of the pair residual, with tol_pair;
     - 2theta histograms of the most populated ring (+- zoom degree) before
       and after the correction: the ring should get narrower.
@@ -2943,10 +3011,13 @@ def plot_geometry_update(cf, residual, tol_pair=np.inf, bins=200, zoom=0.1):
     res = residual[m]
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
     ax = axes[0]
-    ax.hist2d(tth_raw, tth - tth_raw, bins=bins, cmin=1, rasterized=True)
+    k = res <= tol_pair            # pairs kept (corrected)
+    if k.any():
+        ax.hist2d(tth_raw[k], (tth - tth_raw)[k], bins=bins, cmin=1,
+                  rasterized=True)
     ax.set(xlabel=r'raw $2\theta$ ($^\circ$)',
            ylabel=r'corrected - raw $2\theta$ ($^\circ$)',
-           title='2theta shift')
+           title='2theta shift, residual <= tol_pair (%d peaks)' % k.sum())
     ax = axes[1]
     pos = res[res > 0]
     if len(pos):

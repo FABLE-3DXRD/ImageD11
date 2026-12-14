@@ -592,25 +592,59 @@ def residual_norms(gf):
     return out
 
 
-def plot_residuals(res_list, titles):
+def plot_residuals(res_list, titles, linestyles=('--', '-', ':', '-.')):
     """
-    Histograms of the pair residuals (mrad), one panel per entry of
-    res_list (dicts from residual_norms, e.g. before / after the fit), one
-    curve per pair type. Same logarithmic bins on all panels.
+    Histograms of the pair residuals (mrad) on one plot: one colour per pair
+    type, one line style per entry of res_list (dicts from residual_norms,
+    e.g. dashed before / solid after the fit). Logarithmic bins.
     """
     import matplotlib.pyplot as plt
     a = np.concatenate([v for res in res_list for v in res.values()])
     a = a[a > 0]
     bins = np.logspace(np.log10(np.percentile(a, 0.1)), np.log10(np.percentile(a, 99.9)), 100)
-    fig, axes = plt.subplots(1, len(res_list), figsize=(6 * len(res_list), 4), sharex=True, squeeze=False)
-    for ax, res, title in zip(axes[0], res_list, titles):
+    colors = dict((pt, 'C%d' % i) for i, pt in enumerate(PAIR_TYPES))
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    for res, title, ls in zip(res_list, titles, linestyles):
         for pt, v in res.items():
             h, e = np.histogram(v, bins=bins)
-            ax.plot(np.sqrt(e[1:] * e[:-1]), h, label='%s (median %.4g)' % (pt, np.median(v)))
-        ax.set(xscale='log', xlabel='pair residual |g1 -+ g2| / |g| (mrad)', ylabel='pairs', title=title)
-        ax.legend()
+            ax.plot(np.sqrt(e[1:] * e[:-1]), h, ls=ls, color=colors.get(pt),
+                    label='%s, %s (median %.4g)' % (pt, title, np.median(v)))
+    ax.set(xscale='log', xlabel='pair residual |g1 -+ g2| / |g| (mrad)', ylabel='pairs')
+    ax.legend(fontsize=9)
     fig.tight_layout()
-    return fig, axes
+    return fig, ax
+
+
+def plot_correlations(gf):
+    """
+    Correlation matrix of the last fit (gf.result) as a heatmap: red for
+    positive, blue for negative, white for no correlation (RdBu_r). The
+    colour scale is symmetric, +- the largest off-diagonal |correlation|,
+    so that the off-diagonal terms use the whole scale (the diagonal, 1,
+    is saturated). Values are written in the cells.
+    """
+    import matplotlib.pyplot as plt
+    r = gf.result
+    names, corr = r['names'], np.asarray(r['corr'])
+    n = len(names)
+    fig, ax = plt.subplots(figsize=(1.1 * n + 2, 1.1 * n + 1))
+    off = np.abs(corr[~np.eye(n, dtype=bool)])
+    off = off[np.isfinite(off)]
+    vmax = off.max() if len(off) and off.max() > 0 else 1.
+    im = ax.imshow(corr, cmap='RdBu_r', vmin=-vmax, vmax=vmax)
+    for i in range(n):
+        for j in range(n):
+            if np.isfinite(corr[i, j]):
+                ax.text(j, i, '%.2f' % corr[i, j], ha='center', va='center',
+                        color='white' if abs(corr[i, j]) > 0.6 * vmax else 'black', fontsize=9)
+    ax.set_xticks(range(n))
+    ax.set_xticklabels(names, rotation=45, ha='right')
+    ax.set_yticks(range(n))
+    ax.set_yticklabels(names)
+    ax.set_title('parameter correlations (scale +- %.2f)' % vmax)
+    fig.colorbar(im, ax=ax, shrink=0.8)
+    fig.tight_layout()
+    return fig, ax
 
 
 # --------------------------------------------------------------------------
@@ -651,8 +685,11 @@ def sharpness(sx, sy, bins):
     return {'energy': (p * p).sum() * p.size, 'entropy': -(nz * np.log(nz)).sum()}
 
 
-def plot_maps(maps_list, labels, bins, title='', cmap='viridis'):
-    """ grid of (sx, sy) maps: rows = geometry (labels), columns = pair types """
+def plot_maps(maps_list, labels, bins, title='', cmap='viridis', unit='dty units'):
+    """
+    grid of (sx, sy) maps: rows = geometry (labels), columns = pair types.
+    unit: axis label unit (e.g. fp.dty_unit_name(dty_unit)).
+    """
     import matplotlib.pyplot as plt
     pts = [pt for pt in PAIR_TYPES if pt in maps_list[0]]
     fig, axes = plt.subplots(len(maps_list), len(pts), figsize=(4 * len(pts), 4 * len(maps_list)),
@@ -665,7 +702,7 @@ def plot_maps(maps_list, labels, bins, title='', cmap='viridis'):
             ax = axes[row][col]
             ax.pcolormesh(bins, bins, h.T, cmap=cmap, vmax=np.percentile(h[h > 0], 99) if (h > 0).any() else 1)
             s = sharpness(sx, sy, bins)
-            ax.set(aspect='equal', xlabel='sx', ylabel='sy',
+            ax.set(aspect='equal', xlabel='sx (%s)' % unit, ylabel='sy (%s)' % unit,
                    title='{} | {}\nenergy {:.1f} (higher = sharper)\nentropy {:.2f} (lower = sharper)'.format(
                        lab, pt, s['energy'], s['entropy']))
     fig.suptitle(title)
@@ -706,7 +743,7 @@ def save_pars_json(pars, parfile_start, folder, geometry_name='geometry_fpairs.p
         for name, entry in old.get('phases', {}).items():
             phases[name] = {'file': os.path.normpath(parameters.rel_to_absolute(entry['file'], parfile_start))}
     else:
-        _, ph = parameters.AnalysisSchema.split_parameters_objs(parameters.from_file(parfile_start))
+        _, ph = parameters.AnalysisSchema.split_parameters_objs(parameters.parameters.from_file(parfile_start))
         if any('cell' in k for k in ph.parameters):
             phases['phase'] = {'file': os.path.abspath(parfile_start)}
 
