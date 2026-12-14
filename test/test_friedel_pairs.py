@@ -396,3 +396,13 @@ def test_chunks_keep_row_order(sim, folder):
     assert np.all(res[0] == res[1])
     good, wrong = pair_quality(cf, 'eta')
     assert wrong == 0 and good > 0
+
+
+def test_chunks_max_time(sim, folder):
+    # max_time = 0: every chunk is skipped, no pair, cf unchanged otherwise
+    cf = sim.copy()
+    fpi = _indexer(cf, make_dataset(folder))
+    _quiet(fpi.match_friedel_pairs_by_chunks, chunk_type='eta_bins',
+           n_workers=1, doplot=False, max_time=0.)
+    assert (cf.eta_pair_id >= 0).sum() == 0
+    assert all(o['skipped'] for o in fpi.outputs)
