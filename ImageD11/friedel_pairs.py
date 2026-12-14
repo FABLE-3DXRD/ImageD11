@@ -1118,7 +1118,8 @@ class FriedelPairIndexer:
                 continue
             
             # extended bin search: 3 contiguous bins grouped in selection
-            if extended_bin_search:
+            # (not for frames: they are always searched one by one)
+            if extended_bin_search and chunk_type != 'frames':
                 # select only even indices subsets -> 1-bin overlap between each subset 
                 if pid % 2 != 0:
                     continue
@@ -1150,10 +1151,14 @@ class FriedelPairIndexer:
 
         _shared_cf = self.cf
 
+        # progress bar on stdout (not stderr: a slurm .err file is for
+        # errors); only its final state goes to the log
+        t_chunks = _perf_counter()
         try:
             if n_workers == 1:
                 # serial path -- useful for debugging, avoids fork overhead
-                raw_results = [_worker_match_pairs(a) for a in tqdm(worker_args)]
+                raw_results = [_worker_match_pairs(a) for a in
+                               tqdm(worker_args, file=sys.stdout)]
             else:
                 ctx  = mp.get_context('fork')
                 with ctx.Pool(processes=n_workers,
@@ -1163,11 +1168,14 @@ class FriedelPairIndexer:
                             pool.imap_unordered(
                                 _worker_match_pairs, worker_args),
                             total=len(worker_args),
+                            file=sys.stdout,
                         )
                     )
         finally:
             # always release the global reference, even if an exception occurs
             _shared_cf = None
+        self.logger.info('  chunks: 100%% (%d/%d) in %.1f s', len(raw_results),
+                         len(worker_args), _perf_counter() - t_chunks)
 
         # Restore chunk order and store outputs
         raw_results.sort(key=lambda x: x[0])
@@ -2953,7 +2961,6 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
     if doplot:
         plot_geometry_update(cf, resid, tol_pair=tol_pair)
     return pair_type, resid
-    return pair_type
 
 
 def _check_source_scale(cf, idx, pair_type, low=0.01, high=3.):
