@@ -378,6 +378,31 @@ def test_update_geometry_fpairs(sim, folder, pair_type):
         fp.update_geometry_fpairs(cf, ds, pair_type='quadruplet')
 
 
+def test_update_geometry_quadruplets(sim, folder):
+    # quadruplet order rebuilt from cf; d* closer to the truth; sx, sy, sz
+    cf = sim.copy()
+    ds = make_dataset(folder)
+    ds.y0 = 0.0
+    fpi = _indexer(cf, ds)
+    for pt in ('omega', 'eta', 'horizontal'):
+        _quiet(fpi.match_friedel_pairs, pair_type=pt, doplot=False)
+    q = fpi.match_quadruplets()
+    assert np.array_equal(fp.get_quadruplets(cf), q)
+    m = cf.quadruplet_id >= 0
+    ds_true = np.sqrt(cf.h ** 2 + cf.k ** 2 + cf.l ** 2) / 4.05
+    raw = np.abs(cf.ds - ds_true) / ds_true
+    used, resid = fp.update_geometry_fpairs(cf, ds, pair_type='quadruplets',
+                                            dty_unit=1.)
+    assert used == 'quadruplets'
+    assert np.isfinite(resid[m]).all() and np.isnan(resid[~m]).all()
+    new = np.abs(cf.ds - ds_true) / ds_true
+    print('quadruplets median |dd/d|', np.median(raw[m]), '->',
+          np.median(new[m]))
+    assert np.median(new[m]) < 0.3 * np.median(raw[m])
+    assert np.allclose(new[~m], raw[~m])
+    assert np.isfinite(cf.sz[m]).all() and np.isnan(cf.sx[~m]).all()
+
+
 def test_chunks_keep_row_order(sim, folder):
     # chunk pairing does not reorder cf, and the row orders of the chunks
     # are computed once: omega -> eta -> omega gives the same omega pairs

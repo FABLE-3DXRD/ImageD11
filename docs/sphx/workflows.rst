@@ -72,6 +72,7 @@ Main route
 ----------
 
 - :doc:`0_segment_frelon <nbgui/TDXRD/0_segment_frelon>` -- Segmentation for Frelon detectors
+- :doc:`match_fpairs_3dxrd <nbgui/TDXRD/match_fpairs_3dxrd>` -- Friedel pairs, quadruplets, source positions and geometry update
 - :doc:`1_index_default <nbgui/TDXRD/1_index_default>` -- Default indexing
 - :doc:`1_index_friedel <nbgui/TDXRD/1_index_friedel>` -- Friedel pair indexing
 - :doc:`1_index_grid <nbgui/TDXRD/1_index_grid>` -- Grid indexing
