@@ -2243,6 +2243,52 @@ def get_pairs(cf, pair_type='omega'):
     return paired[::2], paired[1::2]
 
 
+def get_quadruplets(cf):
+    """
+    returns quads : (M, 4) int array of cf indices, rebuilt from the
+    'quadruplet_id' column, in the order of match_quadruplets:
+    [p, omega mate, eta mate, horizontal mate], p the lowest index.
+
+    The order comes from the geometry, not from the *_pair_id columns (a
+    pair type may be missing or filtered): the horizontal mate is the other
+    peak with the same g as p, the omega mate is the peak with -g whose
+    omega is closest to omega_p + 180, the eta mate is the last one.
+    Quadruplet ids not on exactly 4 peaks, or whose g signs do not match,
+    are left out with a warning (cf is not changed).
+    """
+    qid = cf.getcolumn('quadruplet_id')
+    idx = np.flatnonzero(qid > -1)
+    ids = qid[idx].astype(np.int64)
+    order = np.lexsort((idx, ids))     # by id, then by index
+    idx, ids = idx[order], ids[order]
+    if len(ids) == 0:
+        return np.zeros((0, 4), dtype=np.intp)
+    counts = np.bincount(ids)[ids]
+    bad = counts != 4
+    if bad.any():
+        logger.warning('get_quadruplets: %d quadruplet ids are not on exactly '
+                       'four peaks: left out', len(np.unique(ids[bad])))
+        idx = idx[~bad]
+    quads = idx.reshape(-1, 4)
+    g = np.stack([cf.gx[quads], cf.gy[quads], cf.gz[quads]], axis=-1)
+    plus = (g[:, 1:] * g[:, :1]).sum(axis=-1) > 0               # (M, 3)
+    ok = plus.sum(axis=1) == 1
+    if not ok.all():
+        logger.warning('get_quadruplets: %d quadruplets without the expected '
+                       'g signs (+g, -g, -g, +g): left out', (~ok).sum())
+        quads, plus = quads[ok], plus[ok]
+    M = len(quads)
+    others = quads[:, 1:]
+    hor = others[plus]                                          # (M,)
+    minus = others[~plus].reshape(M, 2)
+    dw = cf.omega[minus] - cf.omega[quads[:, :1]] - 180.
+    dw = np.abs((dw + 180.) % 360. - 180.)
+    first = dw[:, 0] <= dw[:, 1]
+    om = np.where(first, minus[:, 0], minus[:, 1])
+    eta = np.where(first, minus[:, 1], minus[:, 0])
+    return np.stack((quads[:, 0], om, eta, hor), axis=1)
+
+
 def _pair_angle_distance(cf, idx1, idx2, pair_type='omega'):
     """
     Distance in two-theta and omega between matched pairs (degrees).
@@ -2775,8 +2821,13 @@ def _choose_geometry_pair_type(cf, pair_type=None):
                              'them first' % ', '.join(
                                  pt + '_pair_id' for pt in GEOMETRY_PAIR_TYPES))
         return found[0]
+    if pair_type == 'quadruplets':
+        if not ('quadruplet_id' in cf.titles
+                and (cf.quadruplet_id >= 0).any()):
+            raise ValueError('No quadruplets in cf. Compute them first')
+        return pair_type
     if pair_type not in GEOMETRY_PAIR_TYPES:
-        raise ValueError('pair_type must be one of %s, got %r'
+        raise ValueError('pair_type must be one of %s or quadruplets, got %r'
                          % (GEOMETRY_PAIR_TYPES, pair_type))
     if pair_type not in found:
         raise ValueError('No %s pairs in cf. Compute them first' % pair_type)
@@ -2804,6 +2855,8 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
     - eta and horizontal pairs: |2theta_1 - 2theta_2| after the correction
       (both peaks have the same true 2theta). If the correction increases
       its median, a warning says to check dty_unit and y0.
+    - quadruplets: max - min of the 2theta of the 4 peaks after the
+      correction.
     A wrong partner gives a large residual. Look at its histogram
     (plot_geometry_update) to choose tol_pair.
     By default it is the first pair type found in cf, in the order
@@ -2820,14 +2873,21 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
       with locate_pairs_dty_omega, at lab position
       (sx cos(w) - sy sin(w), 0, 0) (the beam centre, z = 0), and is
       subtracted from xyz before the geometry is computed. For box beam a
-      single pair does not locate the source: use omega pairs.
+      single pair does not locate the source: use quadruplets.
+    - quadruplets (pair_type='quadruplets' only, never chosen by default):
+      the source t = (sx, sy, sz) of each quadruplet is fitted with
+      locate_quadruplets, and its lab position R(w).t (+ (0, dty - y0, 0))
+      is subtracted from xyz of the 4 peaks. Box beam and scanning-3DXRD.
+      On a box beam simulation the 2theta and eta errors are the same as
+      with the omega pair symmetry, and sx, sy, sz match the geometry.
 
     Columns updated: 'tth', 'eta', 'ds', 'gx', 'gy', 'gz', 'sx', 'sy' (and
-    'xl', 'yl', 'zl' if add_xyz_lab). Peaks that are not in a pair of the
+    'sz', 'quad_residual' for quadruplets, 'xl', 'yl', 'zl' if
+    add_xyz_lab). Peaks that are not in a pair of the
     chosen type (pair id -1), or whose source could not be located, keep the
     values of cf.updateGeometry() and NaN in 'sx', 'sy'. An 'sz' column
     (from locate_quadruplets) is reset to NaN, since it no longer matches
-    'sx', 'sy'.
+    'sx', 'sy' (not for quadruplets).
 
     Parameters
     ----------
@@ -2836,9 +2896,11 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
     ds          : ImageD11.sinograms.dataset (optional), for y0 and the dty
                   unit
     pair_type   : None (first type found, in the order omega, eta,
-                  horizontal) or one of 'omega', 'eta', 'horizontal'
+                  horizontal) or one of 'omega', 'eta', 'horizontal',
+                  'quadruplets' (needs the 'quadruplet_id' column)
     add_xyz_lab : bool, also write the corrected 'xl', 'yl', 'zl'
-    y0          : float, dty of the rotation axis (eta and horizontal pairs).
+    y0          : float, dty of the rotation axis (eta and horizontal
+                  pairs, quadruplets).
                   Priority: this argument, then ds.y0, then 0.
     dty_unit    : float, length of one dty unit in the unit of the detector
                   distance. Default: guess_dty_unit_from_ds(ds).
@@ -2865,7 +2927,8 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
         sc, fc = cf.xc, cf.yc
     else:
         raise Exception("columnfile file misses xc/yc or sc/fc")
-    if pair_type != 'omega' and not ('dty' in cf.titles and np.ptp(cf.dty) > 0):
+    if pair_type in ('eta', 'horizontal') and not (
+            'dty' in cf.titles and np.ptp(cf.dty) > 0):
         raise ValueError('%s pairs locate the source from dty: scanning-3DXRD '
                          'only. Use omega pairs for box beam' % pair_type)
     if pars.get('wedge') or pars.get('chi'):
@@ -2880,10 +2943,31 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
     xyz = comp.sf2xyz(sc, fc)
     out = comp.xyz2geometry(xyz, cf.omega, pars.get('t_x'), pars.get('t_y'),
                             pars.get('t_z'))
-    i1, i2 = get_pairs(cf, pair_type)
     nrows = cf.nrows
+    if pair_type == 'quadruplets':
+        quads = get_quadruplets(cf)
+        i1, i2 = quads[:, 0], quads[:, 1]    # for the counts below
+    else:
+        i1, i2 = get_pairs(cf, pair_type)
 
-    if pair_type == 'omega':
+    if pair_type == 'quadruplets':
+        t, _ = locate_quadruplets(cf, quads, ds, y0, dty_unit=dty_unit)
+        # source at lab R(w).t, as in locate_quadruplets (dty offset in y)
+        idx = quads.T.ravel()                 # column by column: 4 x M
+        t4 = np.tile(t, (4, 1)) * dty_unit
+        w = np.radians(cf.omega[idx] * pars.get('omegasign'))
+        cw, sw = np.cos(w), np.sin(w)
+        xyz[idx, 0] -= t4[:, 0] * cw - t4[:, 1] * sw
+        xyz[idx, 1] -= t4[:, 0] * sw + t4[:, 1] * cw
+        if 'dty' in cf.titles:
+            xyz[idx, 1] -= (cf.dty[idx] - _resolve_y0(ds, y0)) * dty_unit
+        xyz[idx, 2] -= t4[:, 2]
+        del t4
+        out_pairs = comp.xyz2geometry(xyz[idx], cf.omega[idx])
+        # residual: spread of the 2theta of the 4 peaks (same true 2theta)
+        tth4 = out_pairs[:, 0].reshape(4, -1)
+        res = tth4.max(axis=0) - tth4.min(axis=0)
+    elif pair_type == 'omega':
         # parallax needs the tth of a source on the rotation axis
         cf.addcolumn(comp.xyz2geometry(xyz, cf.omega)[:, 0], 'tth')
         locate_pairs_parallax(cf, (i1, i2), ds, dty_unit=dty_unit)
@@ -2927,26 +3011,30 @@ def update_geometry_fpairs(cf, ds=None, pair_type=None, add_xyz_lab=False,
 
     # keep the pairs: finite and below tol_pair (np.inf keeps all, except
     # pairs that could not be located)
+    # (idx holds the 2 peaks of each pair, or the 4 of each quadruplet,
+    # one after the other)
+    ncopy = len(idx) // max(len(i1), 1)
     keep = np.isfinite(res) & (res <= tol_pair)
     if tol_pair == np.inf:
-        keep |= np.isfinite(out_pairs[:len(i1), 0]) & np.isfinite(
-            out_pairs[len(i1):, 0])
+        keep |= np.isfinite(out_pairs[:, 0]).reshape(ncopy, -1).all(axis=0)
     nbad = len(i1) - keep.sum()
     if nbad:
         logger.warning('update_geometry_fpairs: %d of %d %s pairs above '
                        'tol_pair or not located: uncorrected geometry',
                        nbad, len(i1), pair_type)
-    keep2 = np.concatenate((keep, keep))
+    keep2 = np.tile(keep, ncopy)
     out[idx[keep2]] = out_pairs[keep2]
     del out_pairs
-    for name in ('sx', 'sy'):
+    source_cols = ('sx', 'sy')
+    if pair_type == 'quadruplets':
+        source_cols = ('sx', 'sy', 'sz')
+    for name in source_cols:
         col = cf.getcolumn(name).copy()
         col[idx[~keep2]] = np.nan
         cf.addcolumn(col, name)
     resid = np.full(nrows, np.nan)
-    resid[i1] = res
-    resid[i2] = res
-    if 'sz' in cf.titles:
+    resid[idx] = np.tile(res, ncopy)
+    if 'sz' in cf.titles and pair_type != 'quadruplets':
         cf.sz[:] = np.nan
     _check_source_scale(cf, idx[keep2], pair_type)
 
