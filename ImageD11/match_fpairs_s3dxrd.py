@@ -42,6 +42,10 @@ Outputs:
         <dsname>_source_maps.svg                 (doplots) source positions,
                                                  one panel per pair type
         <dsname>_geometry_update.svg             (doplots) update_geometry_fpairs check
+        <dsname>_memory_profile.svg              (slurm_memory_profile) memory used at
+                                                 each step, raw data in
+                                                 <dsname>_memory_*.txt (kept after an
+                                                 OOM kill, see ImageD11.memory_profile)
         slurm/                                   batch script, slurm .out/.err
 """
 
@@ -120,6 +124,7 @@ import ImageD11.cImageD11
 import ImageD11.sinograms.dataset
 import ImageD11.columnfile
 import ImageD11.friedel_pairs as fp
+from ImageD11.memory_profile import MemoryProfile
 
 if _CODE_PATH is not None:
     for _m in (ImageD11, ImageD11.cImageD11, fp):
@@ -191,6 +196,7 @@ class Options(object):
         self.slurm_mem_G = 64           # memory of the job (GB)
         self.slurm_time = '02:00:00'    # time limit of the job (hh:mm:ss)
         self.slurm_cpus = 16            # cores of the job (n_workers = -1 uses all but one)
+        self.slurm_memory_profile = False  # True: record the memory used at each step (also for local runs): table in the log, figure and raw data in friedel_pairs/ (ImageD11.memory_profile, Linux only)
 
     @staticmethod
     def _inf(v):
@@ -569,8 +575,26 @@ def match_fpairs_s3dxrd(dsfile, parfile=None, pairing_options_file=None,
     log_path = _log_path(dsfile)
     with log_to_file(log_path):
         try:
-            return _pipeline(dsfile, parfile, pairing_options_file,
-                             use2Dpeaks, opts, log_path)
+            logger.info('match_fpairs_s3dxrd started')
+            logger.info('ImageD11    : %s (%s)', os.path.dirname(ImageD11.__file__),
+                        getattr(ImageD11, '__version__', '?'))
+            logger.info('python      : %s', sys.executable)
+            logger.info('dsfile      : %s', dsfile)
+            logger.info('parfile     : %s', parfile)
+            logger.info('options     : %s', pairing_options_file)
+            logger.info('use2Dpeaks  : %s', use2Dpeaks)
+            logger.info('log file    : %s', log_path)
+            if opts is None:
+                if pairing_options_file is not None:
+                    opts = Options.load(pairing_options_file)
+                else:
+                    opts = Options()
+                    logger.info('Default pairing options')
+            prefix = os.path.join(_out_dir(dsfile), _dsname(dsfile))
+            with MemoryProfile(prefix, enabled=opts.slurm_memory_profile,
+                               logger=logger, title=_dsname(dsfile)) as mp:
+                return _pipeline(dsfile, parfile, pairing_options_file,
+                                 use2Dpeaks, opts, log_path, mp)
         except Exception:
             logger.exception('Pipeline failed')
             raise
@@ -579,29 +603,14 @@ def match_fpairs_s3dxrd(dsfile, parfile=None, pairing_options_file=None,
 
 
 def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
-              log_path):
-    logger.info('match_fpairs_s3dxrd started')
-    logger.info('ImageD11    : %s (%s)', os.path.dirname(ImageD11.__file__),
-                getattr(ImageD11, '__version__', '?'))
-    logger.info('python      : %s', sys.executable)
-    logger.info('dsfile      : %s', dsfile)
-    logger.info('parfile     : %s', parfile)
-    logger.info('options     : %s', pairing_options_file)
-    logger.info('use2Dpeaks  : %s', use2Dpeaks)
-    logger.info('log file    : %s', log_path)
+              log_path, mp):
 
-    # -- options -------------------------------------------------------------
-    if opts is None:
-        if pairing_options_file is not None:
-            opts = Options.load(pairing_options_file)
-        else:
-            opts = Options()
-            logger.info('Default pairing options')
     logger.info('%s', opts)
     pair_types = opts.pair_types()
     _check_omega_chunks(opts, use2Dpeaks)
 
     # -- dataset and peaks ---------------------------------------------------------
+    mp.step('load peaks')
     logger.info('Loading dataset...')
     ds = ImageD11.sinograms.dataset.load(dsfile)
     logger.info('Loading %s peaks...', '2D' if use2Dpeaks else '4D')
@@ -635,6 +644,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
 
     half = cf.omega.max() - cf.omega.min() < 181
     if use_chunks:
+        mp.step('peak subsets')
         FPIndexer.set_peak_subsets(n_eta_bins=opts.n_eta_bins, y0=opts.y0)
         half = FPIndexer.PeakSubsets.is_half_acquisition
         logger.info('y0 = %s', ds.y0)
@@ -644,6 +654,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
 
     # -- dty symmetry check (alignment, y0) ------------------------------------
     if use_chunks and not half:
+        mp.step('dty symmetry')
         try:
             FPIndexer.sort_peak_subsets(pair_type='omega')
             fig, _ = FPIndexer.PeakSubsets.check_dty_symmetry()
@@ -654,9 +665,11 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
     # -- pairing --------------------------------------------------------------------
     for pt in pair_types:
         t1 = time.time()
+        mp.step('pairing ' + pt)
         _match_pair_type(pt, FPIndexer, opts, use_chunks)
         _pair_summary(cf, pt)
         logger.info('%s pairs: %s', pt, _format_time(time.time() - t1))
+        mp.step('distances ' + pt)
         try:
             fig, _ = fp.plot_pair_distances(cf, pair_type=pt)
             _save_figure(fig, _figure_path(dsfile, '{}_pair_distances'.format(pt)))
@@ -665,6 +678,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
 
     # -- quadruplets ------------------------------------------------------------------
     if len(pair_types) >= 2:
+        mp.step('quadruplets')
         try:
             FPIndexer.match_quadruplets()
             _pair_summary(cf, 'quadruplet')
@@ -679,6 +693,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
 
     # -- source maps (raw geometry: before the update) ---------------------------
     if opts.doplots and use_chunks and found:
+        mp.step('source maps')
         try:
             maps = []
             for pt in found:
@@ -706,6 +721,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
         logger.info('GEOMETRY UPDATE  [%s pairs]', geo_type)
         logger.info('=' * 60)
         tol_pair = Options._inf(opts.tol_pair)
+        mp.step('geometry update')
         used, resid = fp.update_geometry_fpairs(
             cf, ds, pair_type=geo_type, y0=ds.y0, dty_unit=dty_unit,
             tol_pair=tol_pair, doplot=False)
@@ -715,6 +731,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
                         '%.4g deg (tol_pair = %s)', np.median(r),
                         np.percentile(r, 99), opts.tol_pair)
         if opts.doplots:
+            mp.step('geometry plot')
             try:
                 fig, _ = fp.plot_geometry_update(cf, resid, tol_pair=tol_pair)
                 fig.suptitle('{}: geometry update, {} pairs'.format(
@@ -737,6 +754,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
         cf.filter(paired)
 
     # -- save --------------------------------------------------------------------------------
+    mp.step('save')
     colfile = _paired_colfile_path(dsfile, ds, use2Dpeaks)
     if os.path.exists(colfile):
         os.remove(colfile)
