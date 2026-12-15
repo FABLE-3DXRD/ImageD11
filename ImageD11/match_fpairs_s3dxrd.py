@@ -691,6 +691,12 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
             _save_figure(fig, _figure_path(dsfile, 'source_maps'))
         except Exception as e:
             logger.warning('Source maps failed: %s', e)
+        maps = None             # copies of sx, sy for each pair type
+
+    # pairing done: free the indexer caches (row orders of PeakSubsets,
+    # chunk outputs) before the memory peak of the geometry update
+    FPIndexer.PeakSubsets = None
+    FPIndexer.outputs = []
 
     # -- geometry update ----------------------------------------------------------------
     if geo_type is None:
