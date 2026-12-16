@@ -23,6 +23,7 @@
 
 from __future__ import print_function, division
 import os, sys, time
+import copy
 import logging
 import numpy as np
 import multiprocessing as mp
@@ -94,7 +95,10 @@ class PeakSubsets:
     """
     def __init__(self, cf, ds, n_eta_bins=360, y0=None):
         self.columnfile = cf
-        self.dataset = ds
+        # shallow copy: the dty bins padded around y0 (correct_bins_for_half_scan)
+        # stay here, the caller's ds keeps the bins of its file and can be saved
+        self._ds_in = ds
+        self.dataset = copy.copy(ds)
         self.is_half_acquisition = cf.omega.max() - cf.omega.min() < 181
         self.scans_LUT = None
         self.frames_LUT = None
@@ -164,8 +168,9 @@ class PeakSubsets:
     def _get_y0(self, y0):
         """
         y0 priority: argument, then ds.y0 (e.g. fitted with fit_y0.ipynb),
-        then the middle of the dty range. Sets ds.y0 in memory only: the
-        dataset file on disk is not changed.
+        then the middle of the dty range. Sets ds.y0 in memory only (the
+        dataset file on disk is not changed); the dty bins are padded to be
+        symmetric about y0 on the copy of ds only.
         """
         if y0 is None:
             y0 = getattr(self.dataset, 'y0', None)
@@ -174,6 +179,7 @@ class PeakSubsets:
             logger.warning('no y0 given or found in dataset: using the middle '
                            'of the dty range, y0 = %s', y0)
         self.dataset.y0 = y0
+        self._ds_in.y0 = y0
         self.dataset.correct_bins_for_half_scan(self.dataset.y0)
                 
     # --- Internal methods ---
