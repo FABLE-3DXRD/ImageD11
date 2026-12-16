@@ -16,7 +16,7 @@ I have therefore defined the reference frames in the following way:
    Origin is the rotation axis
    The rotation axis is translated by dty.
    The sample frame rotates with omega
-   This translates with dty and rotates with omega, CW about the rotation axis (looking top down).
+   This translates with dty and rotates with omega, CCW about the rotation axis (looking top down).
    This has the rotation axis at its origin.
    y0 is the true value of dty when the rotation axis intersects the beam.
 

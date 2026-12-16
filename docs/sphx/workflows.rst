@@ -60,6 +60,7 @@ Utilities and diagnostics
 - :doc:`import_test_data <nbgui/S3DXRD/import_test_data>` -- Import test data
 - :doc:`dsfix <nbgui/S3DXRD/dsfix>` -- Fix dataset paths
 - :doc:`fit_y0 <nbgui/S3DXRD/fit_y0>` -- Fit rotation axis offset y0
+- :doc:`fit_geometry_fpairs <nbgui/S3DXRD/fit_geometry_fpairs>` -- Fit the detector geometry and y0 with Friedel pairs
 - :doc:`incorporate_strains <nbgui/S3DXRD/incorporate_strains>` -- Recompute B-matrix / incorporate strains
 - :doc:`grain_strain_diagnostics <nbgui/S3DXRD/grain_strain_diagnostics>` -- Grain strain diagnostics
 - :doc:`select_for_index_unknown <nbgui/S3DXRD/select_for_index_unknown>` -- Select peaks to index unknown secondary phases
@@ -71,6 +72,7 @@ Main route
 ----------
 
 - :doc:`0_segment_frelon <nbgui/TDXRD/0_segment_frelon>` -- Segmentation for Frelon detectors
+- :doc:`match_fpairs_3dxrd <nbgui/TDXRD/match_fpairs_3dxrd>` -- Friedel pairs, quadruplets, source positions and geometry update
 - :doc:`1_index_default <nbgui/TDXRD/1_index_default>` -- Default indexing
 - :doc:`1_index_friedel <nbgui/TDXRD/1_index_friedel>` -- Friedel pair indexing
 - :doc:`1_index_grid <nbgui/TDXRD/1_index_grid>` -- Grid indexing
@@ -86,7 +88,7 @@ Use only if needed
 Other notebooks
 ===============
 
-- :doc:`match_friedel_pairs <nbgui/match_friedel_pairs>` -- Friedel pair matching demo
+- :doc:`match_friedel_pairs_DEMO <nbgui/match_friedel_pairs_DEMO>` -- Friedel pair matching demo
 - :doc:`plot3d <nbgui/plot3d>` -- 3D plotting
 - :doc:`test_gui_fit <nbgui/test_gui_fit>` -- GUI fit test
 
