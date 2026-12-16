@@ -31,10 +31,11 @@ accepted: the obsolete keys are ignored and the tolerances take their
 default values, with a warning.
 
 Outputs:
-    <dataset folder>/<dsname>_peaks_{2d|4d}_paired.h5
+    ds.col2dfile or ds.col4dfile (<dsname>_peaks_{2d|4d}.h5), replaced by
         the columnfile with the columns <pair_type>_pair_id, quadruplet_id
         and, after the geometry update, sx, sy and the corrected tth, eta,
-        ds, gx, gy, gz
+        ds, gx, gy, gz. With drop_unpaired (peaks removed):
+        <dataset folder>/<dsname>_peaks_{2d|4d}_paired.h5 instead
     <dataset folder>/friedel_pairs/
         match_fpairs_s3dxrd_<timestamp>.log    log file
         <dsname>_<pair_type>_pair_distances.svg  pair distance histograms
@@ -352,9 +353,12 @@ def _log_path(dsfile):
                         'match_fpairs_s3dxrd_{}.log'.format(ts))
 
 
-def _paired_colfile_path(dsfile, ds, use2Dpeaks):
-    """ <dataset folder>/<name of the peak file>_paired.h5 """
+def _paired_colfile_path(dsfile, ds, use2Dpeaks, drop_unpaired=False):
+    """ the peak file itself (all peaks kept), or <dataset folder>/<name of
+    the peak file>_paired.h5 with drop_unpaired (peaks removed) """
     src = ds.col2dfile if use2Dpeaks else ds.col4dfile
+    if not drop_unpaired:
+        return src
     base = os.path.splitext(os.path.basename(src))[0]
     return os.path.join(_basedir(dsfile), base + '_paired.h5')
 
@@ -755,10 +759,14 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
 
     # -- save --------------------------------------------------------------------------------
     mp.step('save')
-    colfile = _paired_colfile_path(dsfile, ds, use2Dpeaks)
-    if os.path.exists(colfile):
-        os.remove(colfile)
-    ImageD11.columnfile.colfile_to_hdf(cf, colfile, name='peaks')
+    colfile = _paired_colfile_path(dsfile, ds, use2Dpeaks, opts.drop_unpaired)
+    # write a temporary file, then rename: the peak file is replaced only once
+    # the new one is complete
+    tmpfile = colfile + '.tmp'
+    if os.path.exists(tmpfile):
+        os.remove(tmpfile)
+    ImageD11.columnfile.colfile_to_hdf(cf, tmpfile, name='peaks')
+    getattr(os, 'replace', os.rename)(tmpfile, colfile)   # python 2: no os.replace
     logger.info('Columnfile saved: %s', colfile)
     return colfile
 
