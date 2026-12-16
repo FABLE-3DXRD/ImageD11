@@ -538,13 +538,35 @@ def plot_source_maps(maps, bins, title='', dty_unit=1.):
         ok = np.isfinite(sx) & np.isfinite(sy)
         h = np.histogram2d(sx[ok], sy[ok], bins=bins)[0]
         vmax = np.percentile(h[h > 0], 99) if (h > 0).any() else None
-        im = ax.pcolormesh(bins, bins, h, vmax=vmax, rasterized=True)
+        # h[i, j]: sx bin i, sy bin j -> transpose: sx right, sy up (as
+        # fit_geometry_fpairs_utils.plot_maps and TensorMap.plot)
+        im = ax.pcolormesh(bins, bins, h.T, vmax=vmax, rasterized=True)
         ax.set_aspect(1)
         ax.set(title='{} ({} peaks)'.format(lab, ok.sum()),
-               xlabel='sy ({})'.format(unit), ylabel='sx ({})'.format(unit))
+               xlabel='sx ({})'.format(unit), ylabel='sy ({})'.format(unit))
         plt.colorbar(im, ax=ax, shrink=0.7)
     fig.suptitle(title)
     return fig
+
+
+def _write_peaks(cf, hdffile):
+    """
+    Write the peaks to hdffile (group 'peaks'). With pf3dxrd installed, use its
+    compact writer (pf3dxrd.utils.colf_to_hdf, save_mode 'minimal': int16 /
+    int32 / int64 integer columns, float columns of the raw peaks only;
+    geometry columns such as tth, eta, g-vectors, sx, sy are recomputed at
+    loading). Otherwise ImageD11.columnfile.colfile_to_hdf (all columns,
+    64 bit).
+    """
+    try:
+        from pf3dxrd.utils import colf_to_hdf
+    except ImportError:
+        colf_to_hdf = None
+    if colf_to_hdf is not None:
+        logger.info('saving with pf3dxrd.utils.colf_to_hdf (minimal)')
+        colf_to_hdf(cf, hdffile, save_mode='minimal', name='peaks')
+    else:
+        ImageD11.columnfile.colfile_to_hdf(cf, hdffile, name='peaks')
 
 
 def _locate(cf, ds, pair_type, dty_unit):
@@ -765,7 +787,7 @@ def _pipeline(dsfile, parfile, pairing_options_file, use2Dpeaks, opts,
     tmpfile = colfile + '.tmp'
     if os.path.exists(tmpfile):
         os.remove(tmpfile)
-    ImageD11.columnfile.colfile_to_hdf(cf, tmpfile, name='peaks')
+    _write_peaks(cf, tmpfile)
     getattr(os, 'replace', os.rename)(tmpfile, colfile)   # python 2: no os.replace
     logger.info('Columnfile saved: %s', colfile)
     return colfile
