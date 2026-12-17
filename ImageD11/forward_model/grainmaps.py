@@ -1,3 +1,8 @@
+"""Grain-map operations and crystallographic orientation comparisons."""
+
+__author__ = "Haixing Fang"
+__email__ = "haixingfang868@gmail.com"
+
 # grainmaps.py
 # Main functions are as follows:
 # 1) grainmap class
@@ -21,6 +26,7 @@
 import os
 import enum
 import functools
+from itertools import product
 from math import sin, cos, sqrt, gcd
 import numpy as np
 from numpy import pi, dot, transpose, radians
@@ -37,6 +43,7 @@ import re
 from sklearn.cluster import KMeans
 import warnings
 from scipy.ndimage import distance_transform_edt
+from scipy.sparse import csr_matrix
 
 import h5py
 import ImageD11.nbGui.nb_utils as utils
@@ -264,17 +271,11 @@ def DS_merge_and_identify_grains(DS, FirstGrainID = 0, min_misori = 3.0, dis_tol
             print("Re-assign sequential labels to the 3D map before merging")
         new_labels = np.full_like(DS['labels'], -1)
         next_id = 0
-        for z in range(DS['labels'].shape[0]):
-            layer_in = DS['labels'][z, ...]
-            layer_out = np.full_like(layer_in, -1)
-            
-            unique_ids = np.unique(layer_in)
-            unique_ids = unique_ids[unique_ids != -1]
-            # remap each value to the next global ID
-            for old_id in unique_ids:
-                layer_out[layer_in == old_id] = next_id
-                next_id += 1
-            new_labels[z, ...] = layer_out
+        for z, layer in enumerate(DS['labels']):
+            valid = layer != -1
+            ids, inverse = np.unique(layer[valid], return_inverse=True)
+            new_labels[z][valid] = next_id + inverse
+            next_id += len(ids)
         DS['labels'] = new_labels
     
     while not stop_merge:
@@ -615,6 +616,35 @@ def DS_relabel_disconnected_regions(DS, connectivity=2, verbose=0):
     return DS_out
 
 
+def _grain_merge_neighbors(regions, nr_regions, dis_tol):
+    """Build sorted adjacency from a volume of compact region indices.
+    Args:
+        regions: Three-dimensional map of region indices, with -1 for background.
+        nr_regions: Number of indexed regions.
+        dis_tol: Strict Euclidean distance cutoff, at most three voxels.
+    Returns:
+        neighbors: Boolean CSR matrix indexed by region.
+    """
+    rows, cols = [], []
+    shifts = [range(-min(size - 1, 2), min(size - 1, 2) + 1) for size in regions.shape]
+    for offset in product(*shifts):
+        if offset <= (0, 0, 0) or not np.sqrt(sum(step*step for step in offset)) < dis_tol:
+            continue
+        first = tuple(slice(max(-step, 0), size - max(step, 0)) for size, step in zip(regions.shape, offset))
+        second = tuple(slice(max(step, 0), size - max(-step, 0)) for size, step in zip(regions.shape, offset))
+        a, b = regions[first], regions[second]
+        edge = (a >= 0) & (b >= 0) & (a != b)
+        rows.append(a[edge])
+        cols.append(b[edge])
+    if not rows:
+        return csr_matrix((nr_regions, nr_regions), dtype=bool)
+    rows, cols = np.concatenate(rows), np.concatenate(cols)
+    neighbors = csr_matrix((np.ones(rows.size, dtype=bool), (rows, cols)), shape=(nr_regions, nr_regions))
+    neighbors = neighbors.maximum(neighbors.T)
+    neighbors.sort_indices()
+    return neighbors
+
+
 def DS_merge_and_identify_grains_sub(DS, FirstGrainID = 0, min_misori = 3.0, dis_tol = np.sqrt(3), crystal_system = 'cubic', verbose = 0):
     """
     sub function:
@@ -655,152 +685,87 @@ def DS_merge_and_identify_grains_sub(DS, FirstGrainID = 0, min_misori = 3.0, dis
         except Exception as e:
             print("An unexpected error occurred: {}".format(e))
     
-    DS_merge = DS.copy()
-    DS_merge['labels'] = np.zeros_like(DS['labels']) - 1
-
-    id = np.unique(DS['labels'].ravel())
-    id = id[id >= FirstGrainID]  # Filter IDs greater than or equal to FirstGrainID
-    id = np.sort(id)
-    id0 = len(id)
-    if verbose >=0:
-        logging.info('Initial number of grain IDs is {}'.format(id0))
-
-    # Initialize Vregion array to store the number of voxels for each region
-    Vregion=np.zeros((np.max(DS['labels'])+1, 1), dtype = 'int64')
-    print('Get the number of voxels for each of the {} regions ...'.format(len(id)) )       
-    for j in range(np.max(DS['labels'])+1):
-        Vregion[j] = np.array(np.where(DS['labels'] == j)).T.shape[0] # number of voxels for each region
-        if verbose >= 1 and (j % 20000 == 0 or j == np.max(DS['labels'])-1):
-            print('Done for {} regions ...'.format(j))
-            
-    # Retrieve GrainIDs for the unchanged ones
-    if FirstGrainID > 0:
-        print('Retrieve the first {} grain IDs, which are supposed to stay static ...'.format(FirstGrainID - 1))
-        for i in range(FirstGrainID):
-            ind = np.array(np.where(DS['labels'] == i)).T
-            if ind.size > 0:
-                DS_merge['labels'][ind[:, 0], ind[:, 1], ind[:, 2]] = i
-
-    # merging loop
-    ct = 0
-    stop_merge = False
-    i = -1
-    cutbox = np.zeros((3, 2), dtype=int)
-    print('{} regions to be merged ...'.format(id0))
     start_time = time.time()
-    while not stop_merge:
-        i += 1
-        id_vol = DS['labels'] == id[0]
-        id_bbox = np.array(np.where(id_vol > 0)).T
+    labels = DS['labels']
+    flat_labels = labels.ravel()
+    merged_labels = np.full(flat_labels.shape, -1, dtype=labels.dtype)
+    DS_merge = DS.copy()
+    DS_merge['labels'] = merged_labels.reshape(labels.shape)
 
-        cutbox[:, 0] = np.maximum(np.min(id_bbox, axis=0) - 2, 0)
-        cutbox[:, 1] = np.minimum(np.max(id_bbox, axis=0) + 2, np.array(DS['labels'].shape) - 1)
-
-        slices = tuple(slice(cutbox[ii, 0], cutbox[ii, 1] + 1) for ii in range(3))
-        id_vol_cut = id_vol[slices]
-        vol_cut = DS['labels'][slices]
-
-        # Compute distance map and neighbors
-        id_dismap = distance_transform_edt(~id_vol_cut)  # Equivalent to bwdist in MATLAB
-        id_neigb = (id_dismap > 0) & (id_dismap < dis_tol)
-        id_neigb = np.unique(vol_cut[id_neigb])
-        id_neigb = id_neigb[id_neigb > -1]  # Filter out -1 values
-
-        id_indices = np.array(np.where(id_vol)).T
-
-        if len(id_indices) > 1:
-            # Multiple indices case
-            id_indices_ind = np.ravel_multi_index(
-                (id_indices[:, 0], id_indices[:, 1], id_indices[:, 2]), id_vol.shape
-            )
-            r0 = get_mean_rod(DS['Rod'][id_indices[:, 0], id_indices[:, 1], id_indices[:, 2], :])
-        else:
-            r0 = np.ravel(DS['Rod'][id_indices[:, 0], id_indices[:, 1], id_indices[:, 2]])
-
-        # get the information for the target region
-        U0 = ori_converter.quat2u(ori_converter.rod2quat(r0))
-        euler_angles0 = ori_converter.u2euler(U0)
-        V0 = Vregion[ id[0] ]
-        mergeInd = id_indices    # indices for merging regions    
-
-        # find the potential neighboring region to be merged by checking the misorientation
-        indices_neigb_tomerge = []    
-        if id_neigb.size > 0:
-            r1_list = []
-            ang_list = []
-            indices_neigb_tomerge = []
-            V1_list = []
-
-            for id_neigb_j in id_neigb:
-                neigb_vol = DS['labels'] == id_neigb_j
-                indices_neigb = np.array(np.where(neigb_vol)).T
-                # Check if there are any voxels for neighboring grain ID
-                if len(indices_neigb) == 0:
-                    continue
-                r1 = get_mean_rod(DS['Rod'][indices_neigb[:, 0], indices_neigb[:, 1], indices_neigb[:, 2], :], auto_check = False)
-                U1 = ori_converter.quat2u(ori_converter.rod2quat(r1))
-                the_angle, _, _ = disorientation(U0.T, U1.T, crystal_structure=crystal_structure)
-
-                ang_list.append(np.rad2deg(the_angle))
-                V1_list.append(Vregion[id_neigb_j])
-                r1_list.append(r1)
-
-                if np.rad2deg(the_angle) <= min_misori:
-                    indices_neigb_tomerge.append(indices_neigb)
-
-            # Batch computation for neighbors
-            ang = np.array(ang_list)
-            V1 = np.array(V1_list)
-            r1 = np.array(r1_list)
-
-            ID_for_merge_indices = np.where(ang <= min_misori)[0]
-            ID_for_merge = id_neigb[ID_for_merge_indices]
-
-            newGrainID = i + FirstGrainID
-
-            if ID_for_merge.size != 0:
-                # Inherit_region_nr = np.hstack([id[0], ID_for_merge])
-                weights = np.vstack([V0, V1[ID_for_merge_indices]])/np.sum( np.vstack([V0, V1[ID_for_merge_indices]]) ) # weights for updating the orientation and completeness
-
-                r_new = np.dot(np.vstack([r0, r1[ID_for_merge_indices,:].reshape(len(ID_for_merge_indices), 3)]).T, weights).T # new Rodrigues vector
-                U_new = ori_converter.quat2u(ori_converter.rod2quat(np.ravel(r_new)))
-                EulerZXZ_new = ori_converter.u2euler(U_new)
-                
-                indices_neigb_tomerge = np.vstack(indices_neigb_tomerge)
-                mergeInd = np.vstack([mergeInd, indices_neigb_tomerge])  # all indices to be merged together
-                if np.min(ID_for_merge) < FirstGrainID:
-                    # print('Detect smaller grain ID:')
-                    # print(newGrainID, ID_for_merge)
-                    newGrainID = np.min(ID_for_merge)
-                    ct += 1
-                    # print(ct)
-            else:
-                # Inherit_region_nr = id[0]
-                EulerZXZ_new = euler_angles0
-                r_new = r0
-
-            # update DS_merge
-            DS_merge['labels'][mergeInd[:,0], mergeInd[:,1], mergeInd[:,2]] = newGrainID
-
-            # remove the id which have been processed
-            id = np.setdiff1d(id, np.hstack([id[0], np.ravel(ID_for_merge)]))
-        else:
-            Inherit_region_nr = id[0]
-            U_new = U0
-            DS_merge['labels'][mergeInd[:,0], mergeInd[:,1], mergeInd[:,2]] = i + FirstGrainID
-            id = np.setdiff1d(id, id[0])
-
-        # Display progress
-        if i > 1 and i % 10000 == 0 and verbose >= 0:
-            print('{} grains identified. {} regions have been merged and {} regions waiting for merging ...'.format(i+1, id0 - len(id), len(id)))
-
-        stop_merge = id.size == 0
-
-    end_time = time.time()
+    # Group flat voxel indices in ascending label order, independent of gaps in IDs.
+    voxels = np.flatnonzero(flat_labels >= 0)
+    voxel_labels = flat_labels[voxels]
+    order = np.argsort(voxel_labels, kind='mergesort')
+    voxels = voxels[order]
+    ids, starts = np.unique(voxel_labels[order], return_index=True)
+    starts = np.append(starts, len(voxels))
+    first = np.searchsorted(ids, FirstGrainID)
+    nr_active = len(ids) - first
     if verbose >= 0:
-        logging.info("The whole merging took {:.4f} seconds".format(end_time - start_time))
-        logging.info('{} grains identified out of {} regions.'.format(i+1, id0))
-    
+        logging.info('Initial number of grain IDs is {}'.format(nr_active))
+    fixed_voxels = voxels[:starts[first]]
+    merged_labels[fixed_voxels] = flat_labels[fixed_voxels]
+    if not nr_active:
+        return DS_merge
+
+    regions = np.full(labels.size, -1, dtype=np.intp)
+    regions[voxels] = np.repeat(np.arange(len(ids)), np.diff(starts))
+    regions = regions.reshape(labels.shape)
+    # For wider cutoffs the legacy two-voxel bounding-box padding can clip neighbors.
+    neighbors = None if dis_tol > 3 else _grain_merge_neighbors(regions, len(ids), dis_tol)
+    rod = DS['Rod'].reshape(-1, 3)
+    orientations = {}
+    symmetries = _disorientation_symmetries(crystal_structure, None, None, 'standard')
+
+    def region_orientation(region):
+        if region not in orientations:
+            local_rod = rod[voxels[starts[region]:starts[region+1]]]
+            if len(local_rod) == 1 and not np.isnan(local_rod[0]).any():
+                mean_rod = local_rod[0]
+            else:
+                mean_rod = get_mean_rod(local_rod, auto_check=False)
+            orientations[region] = ori_converter.quat2u(ori_converter.rod2quat(mean_rod)).T
+        return orientations[region]
+
+    active = np.arange(len(ids)) >= first
+    nr_grains = 0
+    for region in range(first, len(ids)):
+        if not active[region]:
+            continue
+        region_voxels = voxels[starts[region]:starts[region+1]]
+        if neighbors is None:
+            coords = np.unravel_index(region_voxels, labels.shape)
+            box = tuple(slice(max(0, xyz.min() - 2), xyz.max() + 3) for xyz in coords)
+            local = regions[box]
+            distances = distance_transform_edt(local != region)
+            adjacent = np.unique(local[(distances > 0) & (distances < dis_tol) & (local >= 0)])
+        else:
+            adjacent = neighbors.indices[neighbors.indptr[region]:neighbors.indptr[region+1]]
+
+        new_id = FirstGrainID + nr_grains
+        merged = []
+        if adjacent.size:
+            U0 = region_orientation(region)
+            if len(region_voxels) == 1 and np.isnan(rod[region_voxels[0]]).any():
+                U0 = ori_converter.quat2u(ori_converter.rod2quat(rod[region_voxels[0]])).T
+            for other in adjacent:
+                angle = _disorientation_pair(U0, region_orientation(other), symmetries, angle_only=True)
+                if np.rad2deg(angle) <= min_misori:
+                    merged.append(other)
+                    if other < first:
+                        new_id = min(new_id, ids[other])
+
+        # The original map supplies neighbors throughout this pass. A later
+        # region can relabel voxels from an earlier merge.
+        merged_labels[region_voxels] = new_id
+        for other in merged:
+            merged_labels[voxels[starts[other]:starts[other+1]]] = new_id
+            active[other] = False
+        nr_grains += 1
+
+    if verbose >= 0:
+        logging.info('The whole merging took {:.4f} seconds'.format(time.time() - start_time))
+        logging.info('{} grains identified out of {} regions.'.format(nr_grains, nr_active))
     return DS_merge
 
 
@@ -2116,15 +2081,16 @@ def _unit_axis(axis):
     return np.where(axis == 0, 0.0, axis / length)
 
 
-def _disorientation_pair(ori1, ori2, symmetries):
+def _disorientation_pair(ori1, ori2, symmetries, angle_only=False):
     """Compare one pair using a prevalidated symmetry group.
     Args:
         ori1: First sample-to-crystal matrix (U1.T).
         ori2: Second sample-to-crystal matrix (U2.T).
         symmetries: Complete proper crystal symmetry group, shape (n, 3, 3).
+        angle_only: Return only the minimum angle when axes are not needed.
     Returns:
         angle, axis, axis_xyz: Minimum angle in radians, axis in the first
-            crystal frame and in the sample frame.
+            crystal frame and in the sample frame, or just angle if requested.
     Notes:
         The angle is the physical quantity. Several symmetry operators can
         reach the same minimum and each gives a different but equivalent
@@ -2147,6 +2113,8 @@ def _disorientation_pair(ori1, ori2, symmetries):
     traces = np.trace(deltas, axis1=1, axis2=2)
     best = int(np.argmax(traces))
     angle = misorientation_angle_from_delta(deltas[best])
+    if angle_only:
+        return 0.0 if angle <= 1e-14 else angle
     if angle <= 1e-14:
         return 0.0, np.zeros(3), np.zeros(3)
     tie_tolerance = max(1e-12, 2.0 * abs(np.sin(angle)) * 1e-12)
