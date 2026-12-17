@@ -33,13 +33,13 @@ def segment( fname, bg, datamem, datapath, block=128, nsigma=3. ):
     # subtract dark and promote to float32 (without overflow on uint16 I hope)
     cImageD11.uint16_to_float_darksub( datamem.ravel(), bg.ravel(), imo.data.ravel())
     # check offset and noise
-    avg,sig = cImageD11.array_mean_var_cut( datamem, cut=nsigma )
+    avg,sig = cImageD11.array_mean_var_cut( datamem, 3, nsigma )
     # remove the frelon lines
     datamem = nputils.reshape_no_copy(datamem, imo.data.shape[0]*(imo.data.shape[1]//block), block)
     cImageD11.frelon_lines( datamem, avg + sig*nsigma )
     datamem = nputils.reshape_no_copy(datamem, imo.data.shape)
     # overwrites datamem (should copy before if you want it
-    avg,sig = cImageD11.array_mean_var_cut( datamem, cut=nsigma )
+    avg,sig = cImageD11.array_mean_var_cut( datamem, 3, nsigma )
     threshold = avg + sig * nsigma
     # select the pixels to keep:
     rawmask = datamem > threshold

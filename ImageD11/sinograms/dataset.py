@@ -972,6 +972,12 @@ class DataSet:
                 self._pk2d = self.peaks_table.pk2d(self.omega_for_bins, self.dty)
         return self._pk2d
 
+    def release_peaks_cache(self):
+        """Drop cached peaks table and 2D/4D peak dictionaries to free memory."""
+        self._peaks_table = None
+        self._pk2d = None
+        self._pk4d = None
+
     @property
     def pk4d(self):
         if self._pk4d is None:

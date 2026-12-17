@@ -56,7 +56,8 @@ def simulate_cf2d(seed=42, ngrains=5, a=4.05, dsmax=1.6):
     rng = np.random.RandomState(seed)
     hkl = _fcc_hkls(dsmax, a)
     cols = {k: [] for k in ('sc', 'fc', 'omega', 'dty', 'sum_intensity',
-                            'h', 'k', 'l', 'grain', 'eta_true')}
+                            'h', 'k', 'l', 'grain', 'eta_true',
+                            'sx_true', 'sy_true')}
     ygrid = (np.arange(NY) - NY // 2) * YSTEP
     for gid in range(ngrains):
         U = np.linalg.qr(rng.normal(size=(3, 3)))[0]
@@ -99,6 +100,8 @@ def simulate_cf2d(seed=42, ngrains=5, a=4.05, dsmax=1.6):
                 for j, c in enumerate('hkl'):
                     cols[c].append(hkl[j][ok][inb])
                 cols['grain'].append(np.full(n, gid))
+                cols['sx_true'].append(np.full(n, sx))
+                cols['sy_true'].append(np.full(n, sy))
                 cols['eta_true'].append(eta[ok][inb])
     d = {k: np.concatenate(v) for k, v in cols.items()}
     on = (d['sc'] > 0) & (d['sc'] < 2048) & (d['fc'] > 0) & (d['fc'] < 2048)
@@ -189,6 +192,26 @@ def test_global(sim, folder, pair_type):
     assert good > 0.85 * npos / 2
 
 
+def test_autoscale(sim, folder):
+    # unbalanced tolerances (loose angle, tight norm): ranking by tolerance
+    # units picks wrong omega mates; scaling by the pilot dispersion does not
+    res = {}
+    for auto in (False, True):
+        cf = sim.copy()
+        fpi = fp.FriedelPairIndexer(cf, make_dataset(folder), tol_eta=0.5,
+                                    tol_ang_g=3.0, tol_dg_rel=0.003,
+                                    autoscale=auto)
+        fpi.logger.setLevel(logging.WARNING)
+        _quiet(fpi.match_friedel_pairs, pair_type='omega', doplot=False)
+        res[auto] = pair_quality(cf, 'omega')
+        if auto:
+            assert fpi.scales['ang_g'] < 3.0
+    print('autoscale', res)
+    assert res[False][1] > 0
+    assert res[True][1] == 0
+    assert res[True][0] >= res[False][0]
+
+
 CHUNKS = [('omega', 'scans'),
           ('omega', 'frames'),
           ('eta', 'eta_bins'),
@@ -205,18 +228,206 @@ def test_chunks(sim, folder, pair_type, chunk_type):
     npos = n_possible(cf, pair_type)
     print(pair_type, chunk_type, good, wrong, npos // 2)
     assert wrong == 0
+    if pair_type == 'omega':
+        # same chord seen from both sides: dty2 = 2 y0 - dty1 (y0 = 0)
+        i1, i2 = fp.get_pairs(cf, pair_type)
+        assert np.all(np.abs(cf.dty[i1] + cf.dty[i2]) < YSTEP / 2)
     assert good > 0.85 * npos / 2
 
 
-def test_clean_dist_matrix():
-    # (row, col, dist): col 0 -> row 1 (closer); col 2 tie -> row 2 (lower
-    # row), then row 2 prefers col 3; row 3 is left unmatched; a zero
-    # distance is a match.
+def test_greedy_match():
+    # edges by increasing distance: (4,4) (1,0) (2,3) accepted; (0,0) and
+    # (2,2) rejected (peaks taken); (3,2) then (0,1) accepted.
     entries = [(0, 0, 1.0), (1, 0, 0.5), (0, 1, 2.0), (2, 2, 1.0),
                (3, 2, 1.0), (2, 3, 0.5), (4, 4, 0.0)]
     r, c, d = [np.array(x) for x in zip(*entries)]
-    dij = fp.csr_matrix((d, (r, c)), shape=(5, 5))
-    dists, rows, cols = fp._clean_dist_matrix(dij, verbose=False)
-    assert rows.tolist() == [0, 1, 2, 4]
-    assert cols.tolist() == [1, 0, 3, 4]
-    assert dists.tolist() == [2.0, 0.5, 0.5, 0.0]
+    rows, cols = fp._greedy_match(r, c, d)
+    assert sorted(zip(rows.tolist(), cols.tolist())) == \
+        [(0, 1), (1, 0), (2, 3), (3, 2), (4, 4)]
+    # same result as the sequential loop, with many ties
+    rng = np.random.RandomState(0)
+    for _ in range(20):
+        e = np.unique(rng.randint(0, 200, (1500, 2)), axis=0)
+        r, c = e[:, 0], e[:, 1]
+        d = rng.randint(0, 30, len(r)).astype(float)
+        used_r, used_c, ref = set(), set(), set()
+        for i in np.lexsort((c, r, d)):
+            if r[i] not in used_r and c[i] not in used_c:
+                used_r.add(r[i]); used_c.add(c[i]); ref.add((r[i], c[i]))
+        rows, cols = fp._greedy_match(r, c, d)
+        assert set(zip(rows, cols)) == ref
+
+
+LOCATE = {'omega': fp.locate_pairs_parallax,
+          'eta': fp.locate_pairs_dty_omega,
+          'horizontal': fp.locate_pairs_dty_omega}
+
+
+@pytest.mark.parametrize('pair_type', sorted(LOCATE))
+def test_locate_pairs(sim, folder, pair_type):
+    # relocated (sx, sy) must match the forward-model grain positions
+    cf = sim.copy()
+    ds = make_dataset(folder)
+    ds.y0 = 0.0
+    fpi = _indexer(cf, ds)
+    _quiet(fpi.match_friedel_pairs, pair_type=pair_type, doplot=False)
+    i1, i2 = fp.get_pairs(cf, pair_type)
+    sx, sy = LOCATE[pair_type](cf, (i1, i2), ds=ds, y0=0.0)
+    assert len(i1) > 0
+    # single pairs are noisy (pixel noise, dty steps): check the per-grain
+    # median, which a sign or frame error moves by twice the grain position
+    for g in np.unique(cf.grain[i1]):
+        m = cf.grain[i1] == g
+        dx = np.median(sx[i1][m] - cf.sx_true[i1][m])
+        dy = np.median(sy[i1][m] - cf.sy_true[i1][m])
+        print(pair_type, 'grain', g, 'median offset', dx, dy)
+        assert abs(dx) < YSTEP and abs(dy) < YSTEP
+
+
+def _quadruplet_ok(cf, q):
+    """bool (M,): the 4 peaks are [p, omega, eta, horizontal mate of p]"""
+    h = np.stack([cf.h, cf.k, cf.l], axis=1)
+    ok = (cf.grain[q] == cf.grain[q[:, :1]]).all(axis=1)
+    for c, s in ((1, -1), (2, -1), (3, 1)):
+        ok &= (h[q[:, c]] == s * h[q[:, 0]]).all(axis=1)
+    e = cf.eta_true
+    for c, pt in ((1, 'omega'), (2, 'eta'), (3, 'horizontal')):
+        ok &= np.abs(_wrap(e[q[:, c]] - EXPECTED[pt][1](e[q[:, 0]]))) < 0.5
+    return ok
+
+
+def test_quadruplets(sim, folder):
+    cf = sim.copy()
+    fpi = _indexer(cf, make_dataset(folder))
+    for pt in ('omega', 'eta'):
+        _quiet(fpi.match_friedel_pairs, pair_type=pt, doplot=False)
+    q2 = fpi.match_quadruplets()
+    _quiet(fpi.match_friedel_pairs, pair_type='horizontal', doplot=False)
+    q3 = fpi.match_quadruplets()
+    print('quadruplets: omega + eta', len(q2), ', all types', len(q3))
+    assert len(q2) > 0 and _quadruplet_ok(cf, q2).all()
+    assert len(q3) > len(q2) and _quadruplet_ok(cf, q3).all()
+    # disjoint, and each quadruplet_id written 4 times on its peaks
+    assert len(np.unique(q3)) == q3.size
+    qid = cf.quadruplet_id
+    assert (qid[q3] == np.arange(len(q3))[:, None]).all()
+    assert (qid > -1).sum() == q3.size
+
+
+def test_optimal_match():
+    # greedy takes (0,0) first and leaves row 1 unpaired; the optimal
+    # assignment pairs both rows. (2,2) is a single-edge component.
+    r = np.array([0, 0, 1, 2])
+    c = np.array([0, 1, 0, 2])
+    d = np.array([1.0, 1.1, 1.05, 0.3])
+    rows, cols = fp._greedy_match(r, c, d)
+    assert sorted(zip(rows.tolist(), cols.tolist())) == [(0, 0), (2, 2)]
+    rows, cols, n_fallback = fp._optimal_match(r, c, d)
+    assert sorted(zip(rows.tolist(), cols.tolist())) == [(0, 1), (1, 0), (2, 2)]
+    assert n_fallback == 0
+    # the 4-peak group exceeds max_component_size=3: greedy fallback
+    rows, cols, n_fallback = fp._optimal_match(r, c, d, max_component_size=3)
+    assert sorted(zip(rows.tolist(), cols.tolist())) == [(0, 0), (2, 2)]
+    assert n_fallback == 1
+@pytest.mark.parametrize('use_dty', [True, False])
+def test_locate_quadruplets(sim, folder, use_dty):
+    # use_dty=False: rays only, as for box beam
+    cf = sim.copy()
+    ds = make_dataset(folder)
+    ds.y0 = 0.0
+    fpi = _indexer(cf, ds)
+    for pt in ('omega', 'eta', 'horizontal'):
+        _quiet(fpi.match_friedel_pairs, pair_type=pt, doplot=False)
+    q = fpi.match_quadruplets()
+    t, resid = fp.locate_quadruplets(cf, q, ds=ds, use_dty=use_dty)
+    assert len(q) > 0 and np.isfinite(t).all() and np.isfinite(resid).all()
+    assert np.allclose(cf.sx[q], t[:, :1]) and np.allclose(cf.sz[q], t[:, 2:])
+    g = cf.grain[q[:, 0]]
+    for k in np.unique(g):
+        m = g == k
+        dx = np.median(t[m, 0] - cf.sx_true[q[m, 0]])
+        dy = np.median(t[m, 1] - cf.sy_true[q[m, 0]])
+        print('quadruplets', use_dty, 'grain', k, 'median offset', dx, dy)
+        assert abs(dx) < YSTEP / 2 and abs(dy) < YSTEP / 2
+        assert abs(np.median(t[m, 2])) < YSTEP / 2    # grains at z = 0
+
+
+@pytest.mark.parametrize('pair_type', sorted(EXPECTED))
+def test_update_geometry_fpairs(sim, folder, pair_type):
+    # corrected d* must be closer to the truth |hkl|/a than the raw one
+    cf = sim.copy()
+    ds = make_dataset(folder)
+    ds.y0 = 0.0
+    fpi = _indexer(cf, ds)
+    _quiet(fpi.match_friedel_pairs, pair_type=pair_type, doplot=False,
+           drop_unpaired=False)
+    paired = cf.getcolumn(pair_type + '_pair_id') >= 0
+    ds_true = np.sqrt(cf.h ** 2 + cf.k ** 2 + cf.l ** 2) / 4.05
+    raw = np.abs(cf.ds - ds_true) / ds_true
+    used, resid = cf.updateGeometry_fpairs(ds=ds, dty_unit=1.)
+    assert used == pair_type
+    assert np.isfinite(resid[paired]).all() and np.isnan(resid[~paired]).all()
+    new = np.abs(cf.ds - ds_true) / ds_true
+    print(pair_type, 'median |dd/d|', np.median(raw[paired]),
+          '->', np.median(new[paired]))
+    assert np.median(new[paired]) < 0.3 * np.median(raw[paired])
+    # unpaired peaks keep the raw geometry, sx/sy only on the pairs
+    assert np.allclose(new[~paired], raw[~paired])
+    assert np.isfinite(cf.sx[paired]).all() and np.isnan(cf.sx[~paired]).all()
+    with pytest.raises(ValueError):
+        fp.update_geometry_fpairs(cf, ds, pair_type='quadruplet')
+
+
+def test_update_geometry_quadruplets(sim, folder):
+    # quadruplet order rebuilt from cf; d* closer to the truth; sx, sy, sz
+    cf = sim.copy()
+    ds = make_dataset(folder)
+    ds.y0 = 0.0
+    fpi = _indexer(cf, ds)
+    for pt in ('omega', 'eta', 'horizontal'):
+        _quiet(fpi.match_friedel_pairs, pair_type=pt, doplot=False)
+    q = fpi.match_quadruplets()
+    assert np.array_equal(fp.get_quadruplets(cf), q)
+    m = cf.quadruplet_id >= 0
+    ds_true = np.sqrt(cf.h ** 2 + cf.k ** 2 + cf.l ** 2) / 4.05
+    raw = np.abs(cf.ds - ds_true) / ds_true
+    used, resid = fp.update_geometry_fpairs(cf, ds, pair_type='quadruplets',
+                                            dty_unit=1.)
+    assert used == 'quadruplets'
+    assert np.isfinite(resid[m]).all() and np.isnan(resid[~m]).all()
+    new = np.abs(cf.ds - ds_true) / ds_true
+    print('quadruplets median |dd/d|', np.median(raw[m]), '->',
+          np.median(new[m]))
+    assert np.median(new[m]) < 0.3 * np.median(raw[m])
+    assert np.allclose(new[~m], raw[~m])
+    assert np.isfinite(cf.sz[m]).all() and np.isnan(cf.sx[~m]).all()
+
+
+def test_chunks_keep_row_order(sim, folder):
+    # chunk pairing does not reorder cf, and the row orders of the chunks
+    # are computed once: omega -> eta -> omega gives the same omega pairs
+    cf = sim.copy()
+    uid = np.arange(cf.nrows)
+    cf.addcolumn(uid.copy(), 'uid')
+    fpi = _indexer(cf, make_dataset(folder))
+    res = []
+    for chunk_type in ('scans', 'eta_bins', 'scans'):
+        _quiet(fpi.match_friedel_pairs_by_chunks, chunk_type=chunk_type,
+               n_workers=1, doplot=False)
+        assert np.all(cf.uid == uid)
+        if chunk_type == 'scans':
+            res.append(cf.omega_pair_id.copy())
+    assert sorted(fpi.PeakSubsets._orders) == ['dty_omega', 'eta']
+    assert np.all(res[0] == res[1])
+    good, wrong = pair_quality(cf, 'eta')
+    assert wrong == 0 and good > 0
+
+
+def test_chunks_max_time(sim, folder):
+    # max_time = 0: every chunk is skipped, no pair, cf unchanged otherwise
+    cf = sim.copy()
+    fpi = _indexer(cf, make_dataset(folder))
+    _quiet(fpi.match_friedel_pairs_by_chunks, chunk_type='eta_bins',
+           n_workers=1, doplot=False, max_time=0.)
+    assert (cf.eta_pair_id >= 0).sum() == 0
+    assert all(o['skipped'] for o in fpi.outputs)

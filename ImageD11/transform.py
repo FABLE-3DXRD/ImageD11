@@ -832,7 +832,8 @@ class PixelLUT(object):
             self.ds = self.sc - slow
         else:
             s = self.shape = self.pars.get("shape")
-            self.sc, self.fc = np.mgrid[0 : s[0], 0 : s[1]]
+            # floats: compute_xyz_lab keeps the dtype of the pixel coordinates
+            self.sc, self.fc = np.mgrid[0 : s[0], 0 : s[1]].astype(float)
             self.df = None
             self.ds = None
 

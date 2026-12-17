@@ -1,8 +1,0 @@
-# Documentation build: nothing is compiled and no notebook is executed.
-# The ImageD11 wheel is installed only to pull in its dependencies; conf.py
-# documents the source tree, using c2ImageD11 for the compiled code.
-sphinx>=8.2
-myst-nb
-furo
-c2ImageD11
-ImageD11

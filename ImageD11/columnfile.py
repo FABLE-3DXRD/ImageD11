@@ -550,6 +550,19 @@ class columnfile(object):
             modg =  np.sqrt( gx * gx + gy * gy + gz * gz )
             self.addcolumn(modg, "ds") # dstar
 
+    def updateGeometry_fpairs(self, ds=None, pair_type=None, **kwds):
+        """
+        Same as updateGeometry, but each peak in a Friedel pair is computed
+        from its own source position (omega, eta or horizontal pairs, in this
+        order of priority, or pair_type). Also writes the source positions
+        'sx', 'sy'. Returns the pair type used and the pair residual.
+        See ImageD11.friedel_pairs.update_geometry_fpairs for the options.
+        """
+        # imported here: friedel_pairs imports columnfile
+        from ImageD11.friedel_pairs import update_geometry_fpairs
+        return update_geometry_fpairs(self, ds=ds, pair_type=pair_type,
+                                      **kwds)
+
 
 
 class newcolumnfile(columnfile):
@@ -703,7 +716,7 @@ try:
         col.sortedby = g.attrs.get('sorted_by', None)
         col.nrows = len( g[newtitles[0]] )
         for name in newtitles:
-            col.addcolumn( g[name][:].copy(), name )
+            col.addcolumn( g[name][:], name )
         h.close()
         return col
 
