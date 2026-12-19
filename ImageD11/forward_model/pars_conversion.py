@@ -39,11 +39,18 @@ def convert_ImageD11pars2p(pars, verbose = 1):
         # sometime there is no "filename" key
         if verbose > 1:
             logging.info("An unexpected error occurred: {}".format(e))
-    p['Lsam2det'] = pars.parameters['distance']/1000.0
+    if pars.parameters['y_size'] < 0.5 or pars.parameters['z_size'] < 0.5:
+        # to account for the new pars with a default mm unit
+        p['Lsam2det'] = pars.parameters['distance']
+        p['pixelysize'] = pars.parameters['y_size']
+        p['pixelzsize'] = pars.parameters['z_size']
+    else:
+        p['Lsam2det'] = pars.parameters['distance']/1000.0
+        p['pixelysize'] = pars.parameters['y_size']/1000.0
+        p['pixelzsize'] = pars.parameters['z_size']/1000.0
     p['tilt_xyz'] = [np.rad2deg(pars.parameters['tilt_x']), np.rad2deg(pars.parameters['tilt_y']), np.rad2deg(pars.parameters['tilt_z'])]  # [deg]
     p['RotDet'] = get_det_R(pars.parameters['tilt_x'], pars.parameters['tilt_y'], pars.parameters['tilt_z'], verbose)
-    p['pixelysize'] = pars.parameters['y_size']/1000.0
-    p['pixelzsize'] = pars.parameters['z_size']/1000.0
+
     if pars.parameters['o11'] == -1 and pars.parameters['o22'] == -1:
         p['detysize'] = 2068
         p['detzsize'] = 2162
@@ -61,6 +68,10 @@ def convert_ImageD11pars2p(pars, verbose = 1):
         p['detzsize'] = 2162
         p['flip_lr_flag'] = False
         p['flip_ud_flag'] = False
+    # Override default detector dimensions when available, e.g. eiger 16M
+    if 'detysize' in pars.parameters and 'detzsize' in pars.parameters:
+        p['detysize'] = int(pars.parameters['detysize'])
+        p['detzsize'] = int(pars.parameters['detzsize'])
     p['dety0'] = pars.parameters['y_center']
     p['detz0'] = pars.parameters['z_center']
     p['dety00'] = 0.0
