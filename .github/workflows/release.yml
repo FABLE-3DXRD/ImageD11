@@ -27,7 +27,7 @@ jobs:
             cibw_archs: "auto64"
           #- os: windows-2019
           #  cibw_archs: "auto32"
-          - os: macos-14
+          - os: macos-15
             cibw_archs: "universal2"
 
     steps:
@@ -43,8 +43,8 @@ jobs:
         uses: pypa/cibuildwheel@v3.4.1
         env:
           CIBW_BUILD_VERBOSITY: 1
-          CIBW_PROJECT_REQUIRES_PYTHON: ">=3.8"
-          CIBW_BUILD: cp38-* cp310-* cp311-* cp312-* cp313-* cp314-*
+          CIBW_PROJECT_REQUIRES_PYTHON: ">=3.10"
+          CIBW_BUILD: cp310-* cp311-* cp312-* cp313-* cp314-*
           # Do not build for muslinux and python>=3.12 on ppc64le
           CIBW_SKIP: "*-musllinux_* cp312-*linux_ppc64le cp313-*linux_ppc64le cp314-*linux_ppc64le"
           CIBW_ARCHS: ${{ matrix.cibw_archs }}
@@ -53,7 +53,7 @@ jobs:
           CIBW_ENVIRONMENT_LINUX: "PIP_FIND_LINKS=https://www.silx.org/pub/wheelhouse/ PIP_TRUSTED_HOST=www.silx.org"
 
           # Build without isolation needed to use older wheels for ppc64le
-          CIBW_BEFORE_BUILD: pip install setuptools wheel "numpy; python_version >= '3.9'" "oldest-supported-numpy; python_version < '3.9'" --only-binary numpy
+          CIBW_BEFORE_BUILD: pip install setuptools wheel numpy --only-binary numpy
           CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
 
           CIBW_BEFORE_TEST: "pip install --only-binary :all: numba fabio PyQt5 pyFAI"
@@ -94,7 +94,9 @@ jobs:
       - name: Install and test sdist
         run: |
           pip install "$(ls dist/imaged11*.tar.gz)[full]"
-          pytest test
+          # not from the repo root: ImageD11/ there has no compiled module
+          cd test
+          pytest
 
       - uses: actions/upload-artifact@v4
         with:
