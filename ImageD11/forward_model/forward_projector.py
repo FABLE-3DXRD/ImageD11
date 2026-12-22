@@ -15,14 +15,12 @@ from matplotlib.colors import LogNorm
 from numba import njit
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter
-from sklearn.cluster import DBSCAN
 import h5py
 
 import os, sys
 import time
 import logging
 from tqdm import tqdm
-from joblib import Parallel, delayed
 import inspect
 import multiprocessing
 import tempfile
@@ -879,6 +877,7 @@ def forward_peaks_voxels(beam, sample, omega_angles, ucell, pars, dty=0.0,
     # "loky" uses process-based parallelism, requiring data pickling (which is failing).
     # "threading" uses thread-based parallelism, avoiding memory-mapped files, but very SLOW !!!
     t0 = time.time()
+    from joblib import Parallel, delayed
     results = Parallel(n_jobs=-1, backend="loky")(delayed(process_omega)(
         omega, mask, DS, beam, sample, pars, ucell, rot_step, ds_max, Lsam2det, args, verbose
     ) for omega in tqdm(omega_angles, desc="Processing omega angles", file=sys.stdout))
@@ -1849,6 +1848,7 @@ def merge_rows(data, columns_to_cluster=[0, 9, 12, 13, 14], epsilons=[0.1, 2, 0.
     normalized_subset = subset / np.array(epsilons)
 
     # Perform clustering using DBSCAN
+    from sklearn.cluster import DBSCAN
     dbscan = DBSCAN(eps=1.0, min_samples=min_samples, metric='euclidean')  # `eps=1.0` because of normalization
     clusters = dbscan.fit_predict(normalized_subset)
 
