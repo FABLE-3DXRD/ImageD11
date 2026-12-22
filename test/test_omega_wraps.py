@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 
+import h5py
 import numpy as np
 
 IMPORT_ERROR = None
@@ -212,7 +213,6 @@ class TestDataSetOmegaWraps(unittest.TestCase):
     def test_old_file_without_flag_loads_as_false(self):
         """a file saved before omega_wraps existed has no attribute: it must
         load, and default to False"""
-        import h5py
         tmp = tempfile.mkdtemp(prefix="id11_omega_wraps_old_")
         try:
             ds = self.make_ds(1)
@@ -221,6 +221,38 @@ class TestDataSetOmegaWraps(unittest.TestCase):
             with h5py.File(h5name, "a") as h:
                 del h["/"].attrs["omega_wraps"]
             self.assertFalse(DataSet(filename=h5name).omega_wraps)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_old_file_with_folded_bins_is_folded_on_load(self):
+        """2.1.3 folded any scan spanning more than 360 onto 0-360 bins and had
+        no flag to say so. The bins are in the file but omega is not folded:
+        it must still land in the right bins"""
+        tmp = tempfile.mkdtemp(prefix="id11_omega_wraps_213_")
+        try:
+            for lo, hi, n in ((-179.975, 180.975, 7220),   # issue 655
+                              (0.0, 1070.0, 108),          # multi-turn
+                              (-180.0, 899.3, 1543)):      # 360/step not whole
+                ds = DataSet(sample="S", dset="d")
+                ds.shape = (3, n)
+                ds.omega = np.tile(np.linspace(lo, hi, n), (3, 1))
+                ds.dty = np.repeat(np.linspace(-1, 1, 3), n).reshape(ds.shape)
+                # the bins, as guessbins made them in 2.1.3
+                step = (hi - lo) / (n - 1)
+                ds.obincens = np.arange(0.0, 360.0 + step * 0.1, step)
+                ds.obinedges = np.arange(-step / 2, 360.0 + step / 1.9, step)
+                h5name = os.path.join(tmp, "old_%d.h5" % n)
+                ds.save(h5name)
+                with h5py.File(h5name, "a") as h:
+                    if "omega_wraps" in h["/"].attrs:
+                        del h["/"].attrs["omega_wraps"]
+                ds = DataSet(filename=h5name)
+                self.assertTrue(ds.omega_wraps)
+                io = np.digitize(ds.omega_for_bins, ds.obinedges) - 1
+                io = np.clip(io, 0, len(ds.obincens) - 1)
+                err = ds.obincens[io] - ds.omega
+                err = abs((err + 180.0) % 360.0 - 180.0)
+                self.assertLess(err.max(), step * 1.01)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

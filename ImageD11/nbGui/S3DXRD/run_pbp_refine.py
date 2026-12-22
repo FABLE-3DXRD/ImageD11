@@ -5,7 +5,7 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 os.environ["MKL_NUM_THREADS"] = "1"
 
 import sys
-from ImageD11.sinograms.point_by_point import PBPRefine
+from ImageD11.sinograms.pbp_refine import PBPRefine
 
 if __name__ == "__main__":
     pbprefinefile = sys.argv[1]

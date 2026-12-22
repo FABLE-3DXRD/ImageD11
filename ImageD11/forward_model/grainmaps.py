@@ -36,11 +36,9 @@ from numba import njit
 import logging
 import copy
 
-from joblib import Parallel, delayed
 import time
 from tqdm import tqdm
 import re
-from sklearn.cluster import KMeans
 import warnings
 from scipy.ndimage import distance_transform_edt
 from scipy.sparse import csr_matrix
@@ -1258,6 +1256,7 @@ def pairing_grains(grains1, grains2, crystal_system='cubic', tol_misori=3, tol_d
     print('{} comparisons will be performed.'.format(total_pairs))
     
     start_time = time.time()
+    from joblib import Parallel, delayed
     pairs = Parallel(n_jobs=-1, backend='loky')(
         delayed(process_pair)(i, j) for i, j in tqdm([(i, j) for i in range(len(grains1)) for j in range(len(grains2))], total=total_pairs)
     )
@@ -1306,6 +1305,7 @@ def get_mean_rod(rod, kmeans_flag=False, auto_check = True):
     
     if kmeans_flag and len(rod) > 1:
         # Perform k-means clustering
+        from sklearn.cluster import KMeans
         kmeans = KMeans(n_clusters=2, random_state=0).fit(rod)
         C = kmeans.cluster_centers_  # Centroids
         idx = kmeans.labels_         # Cluster indices
@@ -1488,6 +1488,7 @@ def DS_KAM_and_GB(DS, kernel_size=5, kernel_cutoff=50, tol_dist=1.732, crystal_s
     # execute in parallel
     # results = Parallel(n_jobs=n_jobs, verbose=5)(delayed(process_voxel)(k, i, j, tol_dist) for k, i, j in voxel_generator())
     voxel_list = list(voxel_generator())
+    from joblib import Parallel, delayed
     results = Parallel(n_jobs=n_jobs, verbose=0)(delayed(process_voxel)(k, i, j, tol_dist) 
         for k, i, j in tqdm(voxel_list, desc="Processing voxels"))
     
