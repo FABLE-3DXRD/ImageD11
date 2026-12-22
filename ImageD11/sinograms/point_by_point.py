@@ -259,7 +259,7 @@ def get_local_gv(si, sj, ystep, omega, sinomega, cosomega, xl, yl, zl):
     gv = np.empty((len(cosomega), 3))
     # compute g-vectors from xyz
     ImageD11.cImageD11.compute_gv(xyz_local,
-                                  omega,
+                                  np.ascontiguousarray(omega, float),
                                   parglobal.get('omegasign'),
                                   parglobal.get('wavelength'),
                                   parglobal.get('wedge'),

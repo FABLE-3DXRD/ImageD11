@@ -652,6 +652,11 @@ def compute_polarisation_factors(args):
     n = [0, 0, 1]
 
 
+def _f64(a):
+    """ cImageD11 needs contiguous float64. Only copies if it has to """
+    return np.ascontiguousarray(a, float)
+
+
 class Ctransform(object):
     pnames = (
         "y_center",
@@ -702,7 +707,9 @@ class Ctransform(object):
         if out is None:
             out = np.empty((len(sc), 3), float)
         # Not used! t = np.array( (tx,ty,tz) )
-        cImageD11.compute_xlylzl(sc, fc, self.cen, self.rmat, self.distance_vec, out)
+        cImageD11.compute_xlylzl(
+            _f64(sc), _f64(fc), self.cen, self.rmat, self.distance_vec, out
+        )
         return out
 
     def xyz2gv(self, xyz, omega, tx=0, ty=0, tz=0, out=None):
@@ -715,8 +722,8 @@ class Ctransform(object):
         if out is None:
             out = np.empty((len(xyz), 3), float)
         cImageD11.compute_gv(
-            xyz,
-            omega,
+            _f64(xyz),
+            _f64(omega),
             self.pars["omegasign"],
             self.pars["wavelength"],
             self.pars["wedge"],
@@ -746,7 +753,13 @@ class Ctransform(object):
         """
         xyz = np.empty((len(sc), 3), float)
         cImageD11.compute_xlylzl_xpos_variable(
-            sc, fc, self.cen, self.rmat, self.distance_vec, xpos, xyz
+            _f64(sc),
+            _f64(fc),
+            self.cen,
+            self.rmat,
+            self.distance_vec,
+            _f64(xpos),
+            xyz,
         )
         return self.xyz2gv(xyz, omega, out=out)
 
@@ -762,8 +775,8 @@ class Ctransform(object):
         # (xlylzl,omega,omegasign,wvln,wedge,chi,t,out,ng)
         # compute_geometry(xlylzl,omega,omegasign,wvln,wedge,chi,t,out,ng)
         cImageD11.compute_geometry(
-            xyz,
-            omega,
+            _f64(xyz),
+            _f64(omega),
             self.pars["omegasign"],
             self.pars["wavelength"],
             self.pars["wedge"],

@@ -360,7 +360,7 @@ class SparseScan(object):
             if npx > 0:
                 if smooth:
                     cImageD11.sparse_smooth(
-                        self.intensity[s:e],
+                        self.intensity[s:e].astype(np.float32),
                         self.row[s:e],
                         self.col[s:e],
                         self.signal[s:e],
@@ -426,7 +426,7 @@ def from_data_mask(mask, data, header):
     tmp = np.empty(data.shape[0], "i")  # tmp hold px per row cumsums
     row = np.empty(nnz, np.uint16)
     col = np.empty(nnz, np.uint16)
-    cImageD11.mask_to_coo(mask, row, col, tmp)
+    cImageD11.mask_to_coo((mask > 0).astype(np.int8), row, col, tmp)
     intensity = data[mask > 0]
     #    intensity.attrs = dict(header) # FIXME USE xarray ?
     spf = sparse_frame(row, col, data.shape, itype=np.uint16)
@@ -642,7 +642,9 @@ def sparse_localmax(frame, label_name="localmax", data_name="intensity", smooth=
 
 def sparse_smooth(frame, data_name="intensity"):
     smoothed = np.zeros(frame.nnz, np.float32)
-    cImageD11.sparse_smooth(frame.pixels[data_name], frame.row, frame.col, smoothed)
+    cImageD11.sparse_smooth(
+        frame.pixels[data_name].astype(np.float32), frame.row, frame.col, smoothed
+    )
     return smoothed
 
 
