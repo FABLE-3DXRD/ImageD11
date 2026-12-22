@@ -4,9 +4,9 @@
 name: ImageD11_pytest
 on:
   push:
-    branches: [ master ]
+    branches: [ 2.1.x ]
   pull_request:
-    branches: [ master ]
+    branches: [ 2.1.x ]
 
 jobs:
   build:
