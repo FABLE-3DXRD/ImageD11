@@ -617,6 +617,21 @@ class DataSet:
                 % (self.shape[0], self.shape[1], self.imageshape[0], self.imageshape[1])
             )
 
+    def set_wraps_for_folded_bins(self):
+        """
+        ImageD11 <= 2.1.3 folded any scan spanning more than 360 degrees onto
+        0-360 bins, with nothing in the file to say so. If the loaded bins cover
+        the circle and omega runs outside of them, then the bins were folded.
+        """
+        if self.omega_wraps or self.obincens is None or self.omega is None:
+            return
+        lo, hi = self.obincens[0], self.obincens[-1]
+        step = (hi - lo) / max(len(self.obincens) - 1, 1)
+        outside = self.omega.min() < lo - step or self.omega.max() > hi + step
+        if outside and (hi - lo) > 360 - step:
+            logging.info("omega bins were folded onto 360 degrees: omega_wraps=True")
+            self.omega_wraps = True
+
     def guessbins(self):
         """
         Attempts to estimate the step size in the data by looking at the numbers
@@ -1246,6 +1261,7 @@ class DataSet:
                     else:
                         data = stringlist
                     setattr(self, name, data)
+        self.set_wraps_for_folded_bins()
         self.guessbins()
 
         # analysis paths can only be calculated once
