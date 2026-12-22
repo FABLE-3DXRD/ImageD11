@@ -692,11 +692,22 @@ class Ctransform(object):
         self.rmat = np.dot(self.dmat, self.fmat).ravel()
         self.cen = np.array((p["z_center"], p["y_center"], p["z_size"], p["y_size"]))
 
+    @staticmethod
+    def _nvec(arr, k=3):
+        if isinstance(arr, tuple):
+            assert len(arr) == k
+            return len(arr[0])
+        if arr.ndim == 2 and arr.shape[1] == k:
+            return arr.shape[0]
+        if arr.ndim == 2 and arr.shape[0] == k:
+            return arr.shape[1]
+        raise ValueError("Expected shape (n, %d), (%d, n), or %d-tuple" % (k, k, k))
+
     def sf2xyz(self, sc, fc, out=None):
         """
         computes the xlab, ylab, zlab co-ordinates of spots on the detector
         input: sc, fc = corrected spot positions, shape(n)
-        output: xlylzl array shape (n,3)
+        output: xlylzl array shape (n,3) or 3-tuple of 1D arrays
         """
         assert len(sc) == len(fc)
         if out is None:
@@ -708,12 +719,13 @@ class Ctransform(object):
     def xyz2gv(self, xyz, omega, tx=0, ty=0, tz=0, out=None):
         """
         computes g vectors from xlylzl co-ordinates on the detector
-        input:  xlylzl array shape (n,3)
-        output: gve shape (n,3)
+        input:  xlylzl array shape (n,3), (3,n), or 3-tuple
+        output: gve shape (n,3) or 3-tuple of 1D arrays
         """
-        assert len(omega) == len(xyz)
+        n = self._nvec(xyz, 3)
+        assert len(omega) == n
         if out is None:
-            out = np.empty((len(xyz), 3), float)
+            out = np.empty((n, 3), float)
         cImageD11.compute_gv(
             xyz,
             omega,
@@ -731,10 +743,14 @@ class Ctransform(object):
         computes g vectors in the sample frame
         input sc, fc, omega = spot coordinates, shape(n)
         tx, ty, tz = scalar grain centre of mass
-        returns: gve shape(n,3)
+        returns: gve shape(n,3) or 3-tuple
         """
-        xyz = self.sf2xyz(sc, fc)
-        return self.xyz2gv(xyz, omega, tx, ty, tz, out)
+        if isinstance(out, tuple):
+            xyz = tuple(np.empty(len(sc), float) for _ in range(3))
+            self.sf2xyz(sc, fc, out=xyz)
+        else:
+            xyz = self.sf2xyz(sc, fc)
+        return self.xyz2gv(xyz, omega, tx, ty, tz, out=out)
 
     def sf2gvlocal(self, sc, fc, omega, xpos, out=None):
         """
@@ -742,9 +758,12 @@ class Ctransform(object):
         emulating a moving scattering origin along the beam direction (xpos).
         input sc, fc, omega = spot coordinates, shape(n,)
         xpos = lab-coordinate of the target point/pixel along the beam direction for each omega, shape=(n,)
-        returns: gve shape(n,3)
+        returns: gve shape(n,3) or 3-tuple
         """
-        xyz = np.empty((len(sc), 3), float)
+        if isinstance(out, tuple):
+            xyz = tuple(np.empty(len(sc), float) for _ in range(3))
+        else:
+            xyz = np.empty((len(sc), 3), float)
         cImageD11.compute_xlylzl_xpos_variable(
             sc, fc, self.cen, self.rmat, self.distance_vec, xpos, xyz
         )
@@ -755,10 +774,10 @@ class Ctransform(object):
         Takes x,y,z laborator spot positions.
         Computes everything else needed for updateGeometry in columnfile
         """
-        assert len(omega) == len(xyz)
-        assert xyz.shape[1] == 3
+        n = self._nvec(xyz, 3)
+        assert len(omega) == n
         if out is None:
-            out = np.empty((len(xyz), 6), float)
+            out = np.empty((n, 6), float)
         # (xlylzl,omega,omegasign,wvln,wedge,chi,t,out,ng)
         # compute_geometry(xlylzl,omega,omegasign,wvln,wedge,chi,t,out,ng)
         cImageD11.compute_geometry(

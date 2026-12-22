@@ -106,7 +106,7 @@ class GrainSinogram:
         """cf_2d is an already spatially-corrected 2D columnfile with geometry.
         Keeps only the columns the sinogram build needs, to save memory."""
         if gv is None:
-            gv = np.ascontiguousarray(np.array((cf_2d.gx, cf_2d.gy, cf_2d.gz), dtype=float).T)
+            gv = (cf_2d.gx, cf_2d.gy, cf_2d.gz)
         labels = np.zeros(cf_2d.nrows, "i")
         drlv2 = np.ones(cf_2d.nrows, "d")
         ImageD11.cImageD11.score_and_assign(

@@ -206,6 +206,7 @@ useful = [   # stuff you probably want, and should be able to get easily
     'numba ; python_version >= "3" and python_version < "3.14" ',               # for some test cases
     'numba>=0.63.0b1; python_version == "3.14"',
     "bslz4_to_sparse",
+    "c2ImageD11>=0.5.0",
     "fast_histogram",
     "scikit-image",
     "tqdm",
