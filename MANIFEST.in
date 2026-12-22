@@ -27,11 +27,6 @@ recursive-include docs *.zip
 # for now : recursive-include docs *.ipynb
 recursive-include docs Makefile
 recursive-include scripts *.py
-recursive-include src *.c
-recursive-include src *.h
-recursive-include src *.py
-recursive-include src *.pyf
-recursive-include src *.txt
 recursive-include test *.cif
 recursive-include test *.cpp
 recursive-include test *.doc
@@ -60,7 +55,6 @@ recursive-include webgui *.html
 recursive-include webgui *.js
 recursive-include webgui *.md
 prune ImageD11src/depreciated
-prune src/old
 exclude **/.ipynb_checkpoints/*
 exclude *new
 recursive-include ImageD11/rgb_colors *.json *.m

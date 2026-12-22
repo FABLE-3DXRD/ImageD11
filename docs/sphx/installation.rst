@@ -44,7 +44,6 @@ Recommended packages to pick up when you are installing a system:
 
 For development you would also need:
 
-- C compiler for your system
 - sphinx docutils to build this documentation
 - latex if you want to make a pdf manual
 
@@ -77,30 +76,12 @@ A wide range of python versions are routinely tested by the CI services, includi
 python2.7. From about python 3.5 and upwards we hope it will be working, but there
 may be difficulties with the earliest python 3 iterations.
 
-Compiling from source
----------------------
+Compiled code
+-------------
 
-There are some continuous integration scripts in the source which can give some
-inspiration. See .circleci, .travis.yml and appveyor.yml
-
-The C wrapper codes are interfaced using f2py in numpy. 
-If you modify the C sources then the wrappers are re-built using a
-script that adds some docstrings. Critical files are currently (May 2020) ::
-
-  src/makepyf.py : builds interface declarations in 
-  src/_cImageD11.pyf : interface description
-  src/_cImageD11module.c : interface made by f2py
-  ImageD11src/cImageD11.py : wrapper that adds docstrings
-  ImageD11src/cImageD11_docstrings.py
-  setup.py : drives the build
-
-To optimise for a specific machine then setup.py should look at your CFLAGS
-environment variable for anything you want to add::
-
-  export CFLAGS=-march=native
-  pip install .
-
-Please test if you do this and remember not to copy it to another machine. 
+ImageD11 itself is only python. The C code is in a separate package, c2ImageD11,
+which pip installs from a binary wheel. To change the C code see
+https://github.com/FABLE-3DXRD/c2ImageD11
 
 Testing
 -------

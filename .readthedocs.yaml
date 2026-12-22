@@ -15,7 +15,6 @@ build:
     # golang: "1.20"
   jobs:
     post_install:
-      - VIRTUAL_ENV=$READTHEDOCS_VIRTUALENV_PATH python setup.py build_ext --inplace
       - VIRTUAL_ENV=$READTHEDOCS_VIRTUALENV_PATH python -m sphinx.ext.apidoc -o docs/sphx ImageD11 ImageD11/sandbox ImageD11/depreciated
 
 # Build documentation in the "docs/" directory with Sphinx

@@ -1,32 +1,11 @@
-# import cImageD11 compiled module and patch the docstrings
+# The compiled code is in the c2ImageD11 package
 
 import os
 import struct
 import warnings
-from ImageD11 import cImageD11_docstrings
 import numba, numpy as np
 
-if os.environ.get("IMAGED11_USE_C2") == "1":
-    import c2ImageD11
-    from c2ImageD11 import *
-    C2_BACKEND = True
-    C2_VERSION = getattr(c2ImageD11, "__version__", None)
-else:
-    try:
-        from ImageD11._cImageD11 import *
-        import ImageD11._cImageD11
-    except ImportError:
-        print("Failed to import compiled C code for cImageD11 module")
-        print("Are you running from a source directory?")
-        print("Try something like:")
-        print("   python -m pip install --editable .")
-        print("or:")
-        print("   python setup.py develop")
-        print("or:")
-        print("   python setup.py build_ext --inplace")
-        raise
-    C2_BACKEND = False
-    C2_VERSION = None
+from c2ImageD11 import *
 
 # Check for the use of openmp interactions with os.fork and multiprocessing
 
@@ -147,35 +126,6 @@ if nbyte == 4:
         """redirects to put_incr32"""
         return put_incr32(*a, **k)
 
-
-# Add / fix the docstrings
-
-
-def fix_doc(oldstring, to_be_added):
-    """Adds a description of the function to the f2py string"""
-    if oldstring.find("Wrapper for"):
-        try:
-            head, tail = oldstring.split("Wrapper for")
-        except:
-            print(oldstring)
-            print(to_be_added)
-            raise
-        iname = tail.find("\n")
-        return head + tail[:iname] + " " + to_be_added + tail[iname:]
-    else:
-        return oldstring + to_be_added
-
-
-def fill_in_docstrings():
-    for name in cImageD11_docstrings.__all__:
-        doc = getattr(cImageD11_docstrings, name)
-        if name in globals():
-            func = globals()[name]
-            func.__doc__ = fix_doc(func.__doc__, doc)
-
-
-if not C2_BACKEND:
-    fill_in_docstrings()
 
 assert verify_rounding(20) == 0, "Problem with cImageD11 fast rounding code"
 

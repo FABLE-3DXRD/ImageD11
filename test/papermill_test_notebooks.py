@@ -19,7 +19,6 @@ example to test a specific git tag (only works if this commit is in the tree and
     git clone https://github.com/FABLE_3DXRD/ImageD11 ImageD11_for_test
     cd ImageD11_for_test
     git checkout v2.3.4
-    python setup.py build_ext --inplace
     cd test
     python papermill_test_notebooks.py /my/space/on/the/file/system/for/results 
 

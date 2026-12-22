@@ -14,8 +14,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 GITHUB = "https://github.com/FABLE-3DXRD/ImageD11/blob/master/"
 
-# Use the c2ImageD11 wheel instead of compiling ImageD11._cImageD11
-os.environ.setdefault("IMAGED11_USE_C2", "1")
 # Ensure executed notebooks import ImageD11 from this repo, not an older PyPI wheel
 os.environ["PYTHONPATH"] = ROOT + (
     os.pathsep + os.environ["PYTHONPATH"] if "PYTHONPATH" in os.environ else ""

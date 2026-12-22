@@ -4,7 +4,7 @@ import os, sys
 Usage : python install_ImageD11_from_git.py [path] [checkout=ImageD11]
 
   - runs a git clone of the ImageD11 source into folder path/checkout
-  - runs setup.py build_ext --inplace  (e.g. an editable install)
+  - installs the compiled code (c2ImageD11) into the same folder
   - inserts the code path into the front of sys.path
   
   To be called in ipython via:
@@ -34,10 +34,15 @@ def run_ImageD11_from_git(path, checkout):
     if not os.path.exists(code_path):
         os.system("git clone https://github.com/FABLE-3DXRD/ImageD11 " + code_path)
         assert os.path.exists(code_path), "failed to checkout from git"
-    bld = os.path.join(code_path, "build")
-    if not os.path.exists(bld):
-        os.system("cd " + code_path + " && python setup.py build_ext --inplace")
-        assert os.path.exists(bld), "failed to compile"
+    c2 = os.path.join(code_path, "c2ImageD11")
+    if not os.path.exists(c2):
+        os.system(
+            sys.executable
+            + " -m pip install --no-deps --target "
+            + code_path
+            + ' "c2ImageD11>=0.5.1"'
+        )
+        assert os.path.exists(c2), "failed to install c2ImageD11"
     print("# Setting path via: ")
     sys.path.insert(0, code_path)
     print("sys.path.insert(0,", code_path, ")")

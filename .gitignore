@@ -106,15 +106,9 @@ uv.lock
 # Rope project settings
 .ropeproject
 
-# c2ImageD11 migration test: pip --target dir
-test/c2ImageD11_migration/c2_git/
-
-# f2py generated wrappers, written to the root by setup.py build_ext --inplace.
-# Anchored: src/_cImageD11.pyf is the tracked source these come from, and
-# ImageD11/depreciated/fsrc/fImageD11module.c is tracked too.
-/_cImageD11module.c
-/_cImageD11-f2pywrappers.f
-/_cImageD11-f2pywrappers2.f90
+# c2ImageD11 copy made by nbGui/install_ImageD11_from_git.py
+/c2ImageD11/
+/c2imaged11-*.dist-info/
 
 # Generated test outputs and fetched / real test data (never committed)
 # Matched at any level: a pattern without a leading slash applies everywhere.
